@@ -1,5 +1,6 @@
 package com.uncanny.polygamouse.ui.mouse
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.foundation.BorderStroke
@@ -18,15 +19,23 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Air
 import androidx.compose.material.icons.rounded.CenterFocusStrong
+import androidx.compose.material.icons.rounded.Desk
+import androidx.compose.material.icons.rounded.FiberManualRecord
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.LockOpen
 import androidx.compose.material.icons.rounded.Sensors
 import androidx.compose.material.icons.rounded.Speed
+import androidx.compose.material.icons.rounded.StopCircle
+import androidx.compose.material.icons.rounded.WarningAmber
+import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButtonDefaults
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
@@ -46,21 +55,27 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import com.uncanny.polygamouse.data.sensors.SurfaceDiagnostics
 import com.uncanny.polygamouse.domain.model.MouseButtons
+import com.uncanny.polygamouse.domain.model.MouseTrackingMode
+import com.uncanny.polygamouse.domain.model.SurfaceCalibrationState
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
 /**
- * Physical / Air Mouse Mode:
+ * Physical Desk Mouse & Optional Air Mouse Mode:
  *  - Upper hardware split: Left Click | Notched Scroll Wheel | Right Click
- *  - Lower zone: Hold-to-Move Clutch / Lock toggle, Calibrate / Re-center,
- *    and real-time DPI + Pointer Acceleration controls.
+ *  - Lower zone: Desk Surface / Air (Gyro) switcher, smart tilt-calibration diagnostics
+ *    with auto-recalibrate warnings, Hold-to-Move Clutch / Lock toggle, and live DPI slider.
  */
 @Composable
 fun MouseScreen(
+    trackingMode: MouseTrackingMode,
+    surfaceDiagnostics: SurfaceDiagnostics,
     dpi: Int,
     accelerationEnabled: Boolean,
     naturalScroll: Boolean,
@@ -68,6 +83,9 @@ fun MouseScreen(
     hasMotionSensor: Boolean,
     isCalibrating: Boolean,
     motionActive: Boolean,
+    isRecordingTrace: Boolean = false,
+    onToggleTraceRecording: () -> Unit = {},
+    onTrackingModeChange: (MouseTrackingMode) -> Unit,
     onClutchChanged: (Boolean) -> Unit,
     onRecalibrate: () -> Unit,
     onDpiChange: (Int) -> Unit,
@@ -81,6 +99,22 @@ fun MouseScreen(
     modifier: Modifier = Modifier
 ) {
     var clutchLocked by remember { mutableStateOf(false) }
+
+    val needsRecalibrationAttention = trackingMode == MouseTrackingMode.SURFACE && (
+        surfaceDiagnostics.state == SurfaceCalibrationState.TILT_DRIFTED ||
+            surfaceDiagnostics.state == SurfaceCalibrationState.SURFACE_TOO_STEEP ||
+            surfaceDiagnostics.state == SurfaceCalibrationState.HOLD_STILL
+        )
+
+    val isWarningState = trackingMode == MouseTrackingMode.SURFACE && (
+        needsRecalibrationAttention || surfaceDiagnostics.state == SurfaceCalibrationState.LIFTED
+        )
+
+    val borderColor = when {
+        needsRecalibrationAttention -> MaterialTheme.colorScheme.error.copy(alpha = 0.78f)
+        motionActive -> MaterialTheme.colorScheme.primary
+        else -> MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+    }
 
     Column(
         modifier = modifier.fillMaxSize(),
@@ -162,73 +196,190 @@ fun MouseScreen(
             )
         }
 
-        // Lower motion clutch & DPI tuning deck
+        // Lower motion calibration, clutch & DPI tuning deck
         Surface(
             modifier = Modifier.fillMaxWidth(),
             color = MaterialTheme.colorScheme.surfaceContainer,
             shape = RoundedCornerShape(28.dp),
             border = BorderStroke(
-                width = if (motionActive) 1.5.dp else 1.dp,
-                color = if (motionActive) {
-                    MaterialTheme.colorScheme.primary
-                } else {
-                    MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
-                }
+                width = if (motionActive || needsRecalibrationAttention) 1.5.dp else 1.dp,
+                color = borderColor
             )
         ) {
             Column(
                 modifier = Modifier.padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
+                // Mode toggle: Desk Surface (default) vs Air (Gyro)
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Sensors,
-                            contentDescription = null,
-                            tint = if (motionActive) {
-                                MaterialTheme.colorScheme.primary
-                            } else {
-                                MaterialTheme.colorScheme.onSurfaceVariant
-                            },
-                            modifier = Modifier.size(20.dp)
-                        )
-                        Column {
-                            Text(
-                                text = when {
-                                    !hasMotionSensor -> "No motion sensor"
-                                    isCalibrating -> "Calibrating sensors…"
-                                    motionActive -> "Air tracking active"
-                                    else -> "Motion paused (clutch)"
-                                },
-                                style = MaterialTheme.typography.titleSmall
-                            )
-                            Text(
-                                text = if (hasGyroscope) "Gyro + Accel fusion · ZUPT" else "Accelerometer fallback",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                    FilterChip(
+                        selected = trackingMode == MouseTrackingMode.SURFACE,
+                        onClick = {
+                            onHapticClickDown()
+                            onTrackingModeChange(MouseTrackingMode.SURFACE)
+                        },
+                        label = { Text(MouseTrackingMode.SURFACE.label) },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Rounded.Desk,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
                             )
                         }
-                    }
+                    )
+                    FilterChip(
+                        selected = trackingMode == MouseTrackingMode.AIR,
+                        enabled = hasGyroscope,
+                        onClick = {
+                            onHapticClickDown()
+                            onTrackingModeChange(MouseTrackingMode.AIR)
+                        },
+                        label = { Text(MouseTrackingMode.AIR.label) },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Rounded.Air,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                    )
+                    Spacer(Modifier.weight(1f))
 
                     FilledTonalIconButton(
                         onClick = {
                             onHapticClickDown()
-                            onRecalibrate()
+                            onToggleTraceRecording()
                         },
-                        enabled = hasMotionSensor
+                        enabled = hasMotionSensor,
+                        colors = if (isRecordingTrace) {
+                            IconButtonDefaults.filledTonalIconButtonColors(
+                                containerColor = MaterialTheme.colorScheme.errorContainer,
+                                contentColor = MaterialTheme.colorScheme.error
+                            )
+                        } else {
+                            IconButtonDefaults.filledTonalIconButtonColors()
+                        }
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.CenterFocusStrong,
-                            contentDescription = "Re-center and calibrate sensors"
+                            imageVector = if (isRecordingTrace) {
+                                Icons.Rounded.StopCircle
+                            } else {
+                                Icons.Rounded.FiberManualRecord
+                            },
+                            contentDescription = if (isRecordingTrace) {
+                                "Stop IMU trace recording"
+                            } else {
+                                "Record IMU CSV trace"
+                            }
                         )
                     }
+
+                    if (needsRecalibrationAttention) {
+                        FilledIconButton(
+                            onClick = {
+                                onHapticClickDown()
+                                onRecalibrate()
+                            },
+                            enabled = hasMotionSensor
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.CenterFocusStrong,
+                                contentDescription = "Recalibrate surface tilt now"
+                            )
+                        }
+                    } else {
+                        FilledTonalIconButton(
+                            onClick = {
+                                onHapticClickDown()
+                                onRecalibrate()
+                            },
+                            enabled = hasMotionSensor
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.CenterFocusStrong,
+                                contentDescription = "Re-center and calibrate surface"
+                            )
+                        }
+                    }
+                }
+
+                // Smart Calibration & Tilt Status Row
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(
+                        imageVector = if (isWarningState) {
+                            Icons.Rounded.WarningAmber
+                        } else {
+                            Icons.Rounded.Sensors
+                        },
+                        contentDescription = null,
+                        tint = when {
+                            needsRecalibrationAttention -> MaterialTheme.colorScheme.error
+                            surfaceDiagnostics.state == SurfaceCalibrationState.LIFTED &&
+                                trackingMode == MouseTrackingMode.SURFACE -> MaterialTheme.colorScheme.tertiary
+                            motionActive -> MaterialTheme.colorScheme.primary
+                            else -> MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = when {
+                                !hasMotionSensor -> "No motion sensor"
+                                trackingMode == MouseTrackingMode.AIR -> when {
+                                    isCalibrating -> "Calibrating…"
+                                    motionActive -> "Air tracking"
+                                    else -> "Paused"
+                                }
+                                surfaceDiagnostics.state == SurfaceCalibrationState.CALIBRATED && motionActive ->
+                                    "Tracking"
+                                else -> surfaceDiagnostics.statusHint
+                            },
+                            style = MaterialTheme.typography.titleSmall,
+                            color = if (needsRecalibrationAttention) {
+                                MaterialTheme.colorScheme.error
+                            } else {
+                                MaterialTheme.colorScheme.onSurface
+                            }
+                        )
+                        Text(
+                            text = when {
+                                trackingMode == MouseTrackingMode.AIR -> "Tilt phone to point"
+                                surfaceDiagnostics.state == SurfaceCalibrationState.CALIBRATED ->
+                                    "Ready — pauses when lifted"
+                                surfaceDiagnostics.state == SurfaceCalibrationState.LIFTED ->
+                                    "Set down steadily to resume"
+                                surfaceDiagnostics.state == SurfaceCalibrationState.TILT_DRIFTED ->
+                                    "Rest on surface to recalibrate"
+                                surfaceDiagnostics.state == SurfaceCalibrationState.SURFACE_TOO_STEEP ->
+                                    "Lay flatter or switch to Air"
+                                else -> "Slide phone like a mouse"
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+
+                // Live progress bar during initial/explicit calibration or surface landing settle
+                val showProgress = trackingMode == MouseTrackingMode.SURFACE && (
+                    surfaceDiagnostics.state == SurfaceCalibrationState.CALIBRATING ||
+                        ((surfaceDiagnostics.state == SurfaceCalibrationState.LIFTED ||
+                            surfaceDiagnostics.state == SurfaceCalibrationState.TILT_DRIFTED) &&
+                            surfaceDiagnostics.calibrationProgress > 0f)
+                    )
+                AnimatedVisibility(visible = showProgress) {
+                    LinearProgressIndicator(
+                        progress = { surfaceDiagnostics.calibrationProgress.coerceIn(0f, 1f) },
+                        modifier = Modifier.fillMaxWidth()
+                    )
                 }
 
                 // Hold-to-Move Clutch Pad + Lock Toggle
@@ -243,7 +394,7 @@ fun MouseScreen(
                         locked = clutchLocked,
                         modifier = Modifier
                             .weight(1f)
-                            .height(54.dp),
+                            .height(52.dp),
                         onHoldChanged = { holding ->
                             if (!clutchLocked) {
                                 if (holding) onHapticClickDown() else onHapticClickRelease()
@@ -260,7 +411,7 @@ fun MouseScreen(
                             onClutchChanged(next)
                         },
                         enabled = hasMotionSensor,
-                        modifier = Modifier.height(54.dp)
+                        modifier = Modifier.height(52.dp)
                     ) {
                         Icon(
                             imageVector = if (clutchLocked) Icons.Rounded.Lock else Icons.Rounded.LockOpen,
@@ -440,6 +591,8 @@ private fun ScrollWheelControl(
     val currentOnScroll by rememberUpdatedState(onScroll)
     val currentOnMiddleClick by rememberUpdatedState(onMiddleClick)
     val currentNatural by rememberUpdatedState(naturalScroll)
+    val density = LocalDensity.current
+    val stepPx = remember(density) { with(density) { 14.dp.toPx() } }
     var wheelPhasePx by remember { mutableFloatStateOf(0f) }
     var active by remember { mutableStateOf(false) }
 
@@ -453,16 +606,15 @@ private fun ScrollWheelControl(
         modifier = modifier
             .clip(RoundedCornerShape(37.dp))
             .semantics { contentDescription = "Scroll wheel" }
-            .pointerInput(Unit) {
+            .pointerInput(stepPx) {
                 awaitEachGesture {
-                    var down = awaitPointerEvent()
+                    val down = awaitPointerEvent()
                     val first = down.changes.firstOrNull { it.pressed } ?: return@awaitEachGesture
                     first.consume()
                     active = true
                     var lastY = first.position.y
                     var accumY = 0f
                     var totalMove = 0f
-                    val stepPx = 28f
 
                     while (true) {
                         val event = awaitPointerEvent()

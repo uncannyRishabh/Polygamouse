@@ -10,6 +10,29 @@ enum class InputMode(val label: String) {
 }
 
 @Serializable
+enum class MouseTrackingMode(val label: String) {
+    SURFACE("Surface"),
+    AIR("Air")
+}
+
+@Serializable
+enum class SurfaceProfile(val label: String) {
+    ADAPTIVE("Adaptive"),
+    DESK("Flat Desk")
+}
+
+enum class SurfaceCalibrationState {
+    NO_SENSORS,
+    UNCALIBRATED,
+    CALIBRATING,
+    HOLD_STILL,
+    CALIBRATED,
+    LIFTED,
+    TILT_DRIFTED,
+    SURFACE_TOO_STEEP
+}
+
+@Serializable
 enum class HostOs(val label: String, val defaultNaturalScroll: Boolean) {
     MACOS("macOS", true),
     WINDOWS("Windows", false),
@@ -97,6 +120,19 @@ data class HostDevice(
 
     val isNaturalScroll: Boolean
         get() = naturalScrollOverride ?: activeOs.defaultNaturalScroll
+
+    val isNamed: Boolean
+        get() = name.isNotBlank() && !name.equals(address, ignoreCase = true)
+}
+
+/**
+ * Pure wrap-around index helper for cycling through connected/active hosts.
+ * Returns -1 when [count] <= 0.
+ */
+fun cycleDeviceIndex(currentIndex: Int, count: Int, step: Int): Int {
+    if (count <= 0) return -1
+    val safeCurrent = if (currentIndex in 0 until count) currentIndex else 0
+    return ((safeCurrent + step) % count + count) % count
 }
 
 sealed interface ConnectionState {
@@ -182,7 +218,10 @@ data class AppPreferences(
     val defaultMouseDpi: Int = 1200,
     val defaultMouseAcceleration: Boolean = true,
     val defaultTrackpadSpeed: Float = 1.0f,
-    val comboFullscreenKeyboard: Boolean = false
+    val comboFullscreenKeyboard: Boolean = false,
+    val mouseTrackingMode: MouseTrackingMode = MouseTrackingMode.SURFACE,
+    val surfaceProfile: SurfaceProfile = SurfaceProfile.ADAPTIVE,
+    val mouseSmoothing: Float = 0.55f
 )
 
 sealed interface HidAction {

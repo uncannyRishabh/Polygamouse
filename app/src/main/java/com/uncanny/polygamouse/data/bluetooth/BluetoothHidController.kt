@@ -9,7 +9,10 @@ import android.bluetooth.BluetoothHidDeviceAppQosSettings
 import android.bluetooth.BluetoothHidDeviceAppSdpSettings
 import android.bluetooth.BluetoothManager
 import android.bluetooth.BluetoothProfile
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.os.Build
 import android.util.Log
@@ -19,6 +22,7 @@ import com.uncanny.polygamouse.domain.model.HidAction
 import com.uncanny.polygamouse.domain.model.HostDevice
 import com.uncanny.polygamouse.domain.model.MouseButtons
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.cancel
@@ -62,6 +66,35 @@ class BluetoothHidController(
     private val _bondedDevices = MutableStateFlow<List<HostDevice>>(emptyList())
     val bondedDevices: StateFlow<List<HostDevice>> = _bondedDevices.asStateFlow()
 
+    private val _connectedDevices = MutableStateFlow<List<HostDevice>>(emptyList())
+    val connectedDevices: StateFlow<List<HostDevice>> = _connectedDevices.asStateFlow()
+
+    private val _activeTargetAddress = MutableStateFlow<String?>(null)
+    val activeTargetAddress: StateFlow<String?> = _activeTargetAddress.asStateFlow()
+
+    private val _nearbyDevices = MutableStateFlow<List<HostDevice>>(emptyList())
+    val nearbyDevices: StateFlow<List<HostDevice>> = _nearbyDevices.asStateFlow()
+
+    private val _isScanning = MutableStateFlow(false)
+    val isScanning: StateFlow<Boolean> = _isScanning.asStateFlow()
+
+    private val _bondingAddress = MutableStateFlow<String?>(null)
+    val bondingAddress: StateFlow<String?> = _bondingAddress.asStateFlow()
+
+    private val _scanPermissionRequired = MutableStateFlow(false)
+    val scanPermissionRequired: StateFlow<Boolean> = _scanPermissionRequired.asStateFlow()
+
+    private val _discoverableRemainingSec = MutableStateFlow(0)
+    val discoverableRemainingSec: StateFlow<Int> = _discoverableRemainingSec.asStateFlow()
+
+    private val _discoverableDurationSec = MutableStateFlow(180)
+    val discoverableDurationSec: StateFlow<Int> = _discoverableDurationSec.asStateFlow()
+
+    private val connectedLock = Any()
+    private val connectedDeviceMap = LinkedHashMap<String, BluetoothDevice>()
+    private val discoveredLock = Any()
+    private val discoveredByAddr = LinkedHashMap<String, HostDevice>()
+
     @Volatile
     private var hidDevice: BluetoothHidDevice? = null
 
@@ -69,10 +102,24 @@ class BluetoothHidController(
     private var activeDevice: BluetoothDevice? = null
 
     @Volatile
+    private var pendingSwitchTarget: Pair<String, String>? = null
+
+    @Volatile
+    private var pendingBondConnectAddress: String? = null
+
+    @Volatile
+    private var isDiscoveryReceiverRegistered: Boolean = false
+
+    @Volatile
+    private var isScanModeReceiverRegistered: Boolean = false
+
+    @Volatile
     private var isRegistered: Boolean = false
 
     @Volatile
     private var isDiscoverableMode: Boolean = false
+
+    private var discoverableTimerJob: Job? = null
 
     // Coalesced pointer/scroll state (lock-free accumulators for 120Hz+ touch & sensor threads)
     private val pendingDeltaX = AtomicInteger(0)
@@ -110,6 +157,20 @@ class BluetoothHidController(
         }
     }
 
+    fun hasScanPermission(): Boolean {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            ContextCompat.checkSelfPermission(
+                appContext,
+                Manifest.permission.BLUETOOTH_SCAN
+            ) == PackageManager.PERMISSION_GRANTED
+        } else {
+            ContextCompat.checkSelfPermission(
+                appContext,
+                Manifest.permission.ACCESS_FINE_LOCATION
+            ) == PackageManager.PERMISSION_GRANTED
+        }
+    }
+
     fun isBluetoothEnabled(): Boolean = bluetoothAdapter?.isEnabled == true
 
     fun start() {
@@ -125,9 +186,11 @@ class BluetoothHidController(
             _connectionState.value = ConnectionState.BluetoothDisabled
             return
         }
+        registerScanModeReceiverIfNeeded()
         if (hidDevice != null) {
             if (!isRegistered) registerHidApp()
             refreshBondedDevices()
+            syncConnectedDevicesFromProxy()
             return
         }
 
@@ -141,6 +204,10 @@ class BluetoothHidController(
     }
 
     fun stop() {
+        stopNearbyScan()
+        unregisterDiscoveryReceiver()
+        unregisterScanModeReceiver()
+        clearDiscoverableState()
         scope.launch {
             try {
                 disconnectInternal()
@@ -155,8 +222,14 @@ class BluetoothHidController(
             } catch (e: SecurityException) {
                 Log.w(TAG, "SecurityException during stop()", e)
             } finally {
+                synchronized(connectedLock) {
+                    connectedDeviceMap.clear()
+                    _connectedDevices.value = emptyList()
+                }
                 hidDevice = null
                 activeDevice = null
+                _activeTargetAddress.value = null
+                pendingSwitchTarget = null
                 isRegistered = false
                 _connectionState.value = ConnectionState.Unregistered
             }
@@ -183,6 +256,126 @@ class BluetoothHidController(
         }
     }
 
+    /**
+     * Starts Classic Bluetooth discovery for the Nearby Devices view.
+     * Results stream into [nearbyDevices]; automatically stops on [stopNearbyScan] or connect/bond.
+     */
+    fun startNearbyScan() {
+        val adapter = bluetoothAdapter ?: return
+        if (!adapter.isEnabled || !hasBluetoothPermissions()) {
+            _isScanning.value = false
+            return
+        }
+        if (!hasScanPermission()) {
+            _scanPermissionRequired.value = true
+            _isScanning.value = false
+            return
+        }
+        _scanPermissionRequired.value = false
+        registerDiscoveryReceiverIfNeeded()
+        synchronized(discoveredLock) {
+            discoveredByAddr.clear()
+            _nearbyDevices.value = emptyList()
+        }
+        try {
+            @SuppressLint("MissingPermission")
+            if (adapter.isDiscovering) {
+                adapter.cancelDiscovery()
+            }
+            @SuppressLint("MissingPermission")
+            val started = adapter.startDiscovery()
+            _isScanning.value = started
+        } catch (e: SecurityException) {
+            Log.w(TAG, "Missing scan permission for discovery", e)
+            _scanPermissionRequired.value = true
+            _isScanning.value = false
+        }
+    }
+
+    fun stopNearbyScan() {
+        val adapter = bluetoothAdapter
+        try {
+            if (adapter != null && hasScanPermission()) {
+                @SuppressLint("MissingPermission")
+                if (adapter.isDiscovering) {
+                    adapter.cancelDiscovery()
+                }
+            }
+        } catch (e: SecurityException) {
+            Log.w(TAG, "Unable to cancel discovery", e)
+        } finally {
+            _isScanning.value = false
+            if (pendingBondConnectAddress == null) {
+                unregisterDiscoveryReceiver()
+            }
+        }
+    }
+
+    /**
+     * Connects immediately if [address] is already bonded/connected; otherwise initiates Bluetooth
+     * bonding first and auto-connects once `BOND_BONDED` completes.
+     */
+    fun connectOrBond(address: String) {
+        if (!hasBluetoothPermissions()) {
+            _connectionState.value = ConnectionState.PermissionRequired
+            return
+        }
+        val adapter = bluetoothAdapter ?: return
+        if (!adapter.isEnabled) {
+            _connectionState.value = ConnectionState.BluetoothDisabled
+            return
+        }
+        stopNearbyScan()
+        try {
+            val target = adapter.getRemoteDevice(address)
+            @SuppressLint("MissingPermission")
+            val bondState = target.bondState
+            if (bondState == BluetoothDevice.BOND_BONDED) {
+                switchOrConnect(address)
+            } else {
+                registerDiscoveryReceiverIfNeeded()
+                pendingBondConnectAddress = address
+                _bondingAddress.value = address
+                @SuppressLint("MissingPermission")
+                val started = target.createBond()
+                if (!started) {
+                    pendingBondConnectAddress = null
+                    _bondingAddress.value = null
+                    _connectionState.value = ConnectionState.Error("Could not start pairing with ${safeDeviceName(target)}")
+                }
+            }
+        } catch (e: IllegalArgumentException) {
+            _connectionState.value = ConnectionState.Error("Invalid Bluetooth address")
+        } catch (e: SecurityException) {
+            pendingBondConnectAddress = null
+            _bondingAddress.value = null
+            _connectionState.value = ConnectionState.PermissionRequired
+        }
+    }
+
+    /**
+     * Single-target handoff: if [address] is already connected at the HID profile level,
+     * switches report routing immediately without tearing down its link. Otherwise connects.
+     */
+    fun switchOrConnect(address: String) {
+        val existingConnected = synchronized(connectedLock) { connectedDeviceMap[address] }
+        if (existingConnected != null) {
+            scope.launch {
+                val prev = activeDevice
+                if (prev != null && prev.address != address) {
+                    clearInputsForHandoff()
+                }
+                activeDevice = existingConnected
+                pendingSwitchTarget = null
+                _activeTargetAddress.value = address
+                lastReportTimestampMs.set(System.currentTimeMillis())
+                _connectionState.value = ConnectionState.Connected(safeDeviceName(existingConnected), address)
+            }
+        } else {
+            connect(address)
+        }
+    }
+
     fun connect(address: String) {
         if (!hasBluetoothPermissions()) {
             _connectionState.value = ConnectionState.PermissionRequired
@@ -193,6 +386,7 @@ class BluetoothHidController(
             _connectionState.value = ConnectionState.BluetoothDisabled
             return
         }
+        stopNearbyScan()
         scope.launch {
             val proxy = hidDevice ?: run {
                 start()
@@ -203,21 +397,35 @@ class BluetoothHidController(
             }
             try {
                 val target = adapter.getRemoteDevice(address)
+                val alreadyConnected = synchronized(connectedLock) { connectedDeviceMap[address] }
+                if (alreadyConnected != null) {
+                    clearInputsForHandoff()
+                    activeDevice = alreadyConnected
+                    pendingSwitchTarget = null
+                    _activeTargetAddress.value = address
+                    _connectionState.value = ConnectionState.Connected(safeDeviceName(alreadyConnected), address)
+                    return@launch
+                }
                 val current = activeDevice
+                val targetName = safeDeviceName(target)
+                pendingSwitchTarget = address to targetName
                 if (current != null && current.address != address) {
+                    clearInputsForHandoff()
                     @SuppressLint("MissingPermission")
                     proxy.disconnect(current)
                 }
-                val targetName = safeDeviceName(target)
                 _connectionState.value = ConnectionState.Connecting(targetName, address)
                 @SuppressLint("MissingPermission")
                 val initiated = proxy.connect(target)
                 if (!initiated) {
+                    pendingSwitchTarget = null
                     _connectionState.value = ConnectionState.Error("Could not connect to $targetName")
                 }
             } catch (e: IllegalArgumentException) {
+                pendingSwitchTarget = null
                 _connectionState.value = ConnectionState.Error("Invalid Bluetooth address")
             } catch (e: SecurityException) {
+                pendingSwitchTarget = null
                 Log.e(TAG, "Permission revoked while connecting", e)
                 _connectionState.value = ConnectionState.PermissionRequired
             }
@@ -229,12 +437,107 @@ class BluetoothHidController(
     }
 
     fun setDiscoverableState(discoverable: Boolean) {
-        isDiscoverableMode = discoverable
+        if (!discoverable) {
+            clearDiscoverableState()
+        } else {
+            isDiscoverableMode = true
+            if (activeDevice == null && isRegistered) {
+                _connectionState.value = ConnectionState.Discoverable
+            }
+        }
+    }
+
+    /**
+     * Handles the exact Android `ACTION_REQUEST_DISCOVERABLE` result code:
+     * positive = approved duration in seconds; 0 or negative = cancelled/denied.
+     */
+    fun onDiscoverableResult(durationSeconds: Int) {
+        if (durationSeconds <= 0) {
+            clearDiscoverableState()
+            return
+        }
+        registerScanModeReceiverIfNeeded()
+        isDiscoverableMode = true
+        _discoverableDurationSec.value = durationSeconds
+        _discoverableRemainingSec.value = durationSeconds
         if (activeDevice == null && isRegistered) {
-            _connectionState.value = if (discoverable) {
-                ConnectionState.Discoverable
-            } else {
-                ConnectionState.Ready
+            _connectionState.value = ConnectionState.Discoverable
+        }
+        discoverableTimerJob?.cancel()
+        discoverableTimerJob = scope.launch {
+            var remaining = durationSeconds
+            while (isActive && remaining > 0) {
+                delay(1_000L)
+                remaining--
+                _discoverableRemainingSec.value = remaining
+            }
+            if (remaining <= 0) {
+                clearDiscoverableState()
+            }
+        }
+    }
+
+    private fun clearDiscoverableState() {
+        discoverableTimerJob?.cancel()
+        discoverableTimerJob = null
+        isDiscoverableMode = false
+        _discoverableRemainingSec.value = 0
+        if (activeDevice == null && isRegistered && _connectionState.value == ConnectionState.Discoverable) {
+            _connectionState.value = ConnectionState.Ready
+        }
+    }
+
+    private fun registerScanModeReceiverIfNeeded() {
+        if (isScanModeReceiverRegistered) return
+        val filter = IntentFilter().apply {
+            addAction(BluetoothAdapter.ACTION_SCAN_MODE_CHANGED)
+            addAction(BluetoothAdapter.ACTION_STATE_CHANGED)
+        }
+        ContextCompat.registerReceiver(
+            appContext,
+            scanModeReceiver,
+            filter,
+            ContextCompat.RECEIVER_EXPORTED
+        )
+        isScanModeReceiverRegistered = true
+    }
+
+    private fun unregisterScanModeReceiver() {
+        if (!isScanModeReceiverRegistered) return
+        try {
+            appContext.unregisterReceiver(scanModeReceiver)
+        } catch (_: IllegalArgumentException) {
+        } finally {
+            isScanModeReceiverRegistered = false
+        }
+    }
+
+    private val scanModeReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            when (intent.action) {
+                BluetoothAdapter.ACTION_SCAN_MODE_CHANGED -> {
+                    val mode = intent.getIntExtra(
+                        BluetoothAdapter.EXTRA_SCAN_MODE,
+                        BluetoothAdapter.SCAN_MODE_NONE
+                    )
+                    if (mode == BluetoothAdapter.SCAN_MODE_CONNECTABLE_DISCOVERABLE) {
+                        isDiscoverableMode = true
+                        if (activeDevice == null && isRegistered) {
+                            _connectionState.value = ConnectionState.Discoverable
+                        }
+                    } else {
+                        clearDiscoverableState()
+                    }
+                }
+                BluetoothAdapter.ACTION_STATE_CHANGED -> {
+                    val btState = intent.getIntExtra(BluetoothAdapter.EXTRA_STATE, BluetoothAdapter.ERROR)
+                    if (btState == BluetoothAdapter.STATE_OFF || btState == BluetoothAdapter.STATE_TURNING_OFF) {
+                        clearDiscoverableState()
+                        _connectionState.value = ConnectionState.BluetoothDisabled
+                    } else if (btState == BluetoothAdapter.STATE_ON && hasBluetoothPermissions()) {
+                        start()
+                    }
+                }
             }
         }
     }
@@ -454,11 +757,149 @@ class BluetoothHidController(
         }
     }
 
+    private fun clearInputsForHandoff() {
+        activeButtonMask.set(MouseButtons.NONE)
+        pendingDeltaX.set(0)
+        pendingDeltaY.set(0)
+        pendingWheelY.set(0)
+        pendingPanX.set(0)
+        hasPendingMouseReport.set(false)
+        resetRemainders()
+        sendReportBytes(
+            HidDescriptors.REPORT_ID_MOUSE,
+            HidReportEncoder.encodeMouseReport(MouseButtons.NONE, 0, 0)
+        )
+        sendReportBytes(
+            HidDescriptors.REPORT_ID_KEYBOARD,
+            HidReportEncoder.encodeKeyboardReport(0, emptyList())
+        )
+    }
+
+    private fun syncConnectedDevicesFromProxy() {
+        val proxy = hidDevice ?: return
+        if (!hasBluetoothPermissions()) return
+        try {
+            @SuppressLint("MissingPermission")
+            val currentList = proxy.connectedDevices.orEmpty()
+            synchronized(connectedLock) {
+                connectedDeviceMap.clear()
+                for (dev in currentList) {
+                    connectedDeviceMap[dev.address] = dev
+                }
+                publishConnectedLocked()
+            }
+            val active = activeDevice
+            if (active == null && currentList.isNotEmpty()) {
+                val first = currentList.first()
+                activeDevice = first
+                _activeTargetAddress.value = first.address
+                _connectionState.value = ConnectionState.Connected(safeDeviceName(first), first.address)
+            }
+        } catch (e: SecurityException) {
+            Log.w(TAG, "Unable to read connected HID devices", e)
+        }
+    }
+
+    private fun publishConnectedLocked() {
+        _connectedDevices.value = connectedDeviceMap.values.map { HostOsDetector.toHostDevice(it) }
+    }
+
+    private fun registerDiscoveryReceiverIfNeeded() {
+        if (isDiscoveryReceiverRegistered) return
+        val filter = IntentFilter().apply {
+            addAction(BluetoothDevice.ACTION_FOUND)
+            addAction(BluetoothAdapter.ACTION_DISCOVERY_STARTED)
+            addAction(BluetoothAdapter.ACTION_DISCOVERY_FINISHED)
+            addAction(BluetoothDevice.ACTION_BOND_STATE_CHANGED)
+        }
+        ContextCompat.registerReceiver(
+            appContext,
+            discoveryReceiver,
+            filter,
+            ContextCompat.RECEIVER_EXPORTED
+        )
+        isDiscoveryReceiverRegistered = true
+    }
+
+    private fun unregisterDiscoveryReceiver() {
+        if (!isDiscoveryReceiverRegistered) return
+        try {
+            appContext.unregisterReceiver(discoveryReceiver)
+        } catch (_: IllegalArgumentException) {
+        } finally {
+            isDiscoveryReceiverRegistered = false
+        }
+    }
+
+    private val discoveryReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            when (intent.action) {
+                BluetoothAdapter.ACTION_DISCOVERY_STARTED -> {
+                    _isScanning.value = true
+                }
+                BluetoothAdapter.ACTION_DISCOVERY_FINISHED -> {
+                    _isScanning.value = false
+                    if (pendingBondConnectAddress == null) {
+                        unregisterDiscoveryReceiver()
+                    }
+                }
+                BluetoothDevice.ACTION_FOUND -> {
+                    val device: BluetoothDevice? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                        intent.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE, BluetoothDevice::class.java)
+                    } else {
+                        @Suppress("DEPRECATION")
+                        intent.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE)
+                    }
+                    if (device != null && hasBluetoothPermissions()) {
+                        val host = HostOsDetector.toHostDevice(device)
+                        synchronized(discoveredLock) {
+                            val existing = discoveredByAddr[host.address]
+                            if (existing == null || (!existing.isNamed && host.isNamed)) {
+                                discoveredByAddr[host.address] = host
+                                _nearbyDevices.value = discoveredByAddr.values
+                                    .sortedWith(compareByDescending<HostDevice> { it.isNamed }.thenBy { it.displayName.lowercase() })
+                            }
+                        }
+                    }
+                }
+                BluetoothDevice.ACTION_BOND_STATE_CHANGED -> {
+                    val device: BluetoothDevice? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                        intent.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE, BluetoothDevice::class.java)
+                    } else {
+                        @Suppress("DEPRECATION")
+                        intent.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE)
+                    }
+                    val bondState = intent.getIntExtra(BluetoothDevice.EXTRA_BOND_STATE, BluetoothDevice.ERROR)
+                    if (device != null && device.address == pendingBondConnectAddress) {
+                        when (bondState) {
+                            BluetoothDevice.BOND_BONDED -> {
+                                pendingBondConnectAddress = null
+                                _bondingAddress.value = null
+                                refreshBondedDevices()
+                                connect(device.address)
+                                if (!_isScanning.value) unregisterDiscoveryReceiver()
+                            }
+                            BluetoothDevice.BOND_NONE -> {
+                                pendingBondConnectAddress = null
+                                _bondingAddress.value = null
+                                _connectionState.value = ConnectionState.Error(
+                                    "Pairing with ${safeDeviceName(device)} was cancelled"
+                                )
+                                if (!_isScanning.value) unregisterDiscoveryReceiver()
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     private fun disconnectInternal() {
         val proxy = hidDevice ?: return
         val device = activeDevice ?: return
         if (!hasBluetoothPermissions()) return
         try {
+            pendingSwitchTarget = null
             activeButtonMask.set(MouseButtons.NONE)
             _connectionState.value = ConnectionState.Disconnecting(safeDeviceName(device), device.address)
             @SuppressLint("MissingPermission")
@@ -489,8 +930,14 @@ class BluetoothHidController(
 
         override fun onServiceDisconnected(profile: Int) {
             if (profile == BluetoothProfile.HID_DEVICE) {
+                synchronized(connectedLock) {
+                    connectedDeviceMap.clear()
+                    _connectedDevices.value = emptyList()
+                }
                 hidDevice = null
                 activeDevice = null
+                _activeTargetAddress.value = null
+                pendingSwitchTarget = null
                 isRegistered = false
                 _connectionState.value = ConnectionState.Unregistered
             }
@@ -502,6 +949,7 @@ class BluetoothHidController(
             isRegistered = registered
             if (registered) {
                 refreshBondedDevices()
+                syncConnectedDevicesFromProxy()
                 if (activeDevice == null) {
                     _connectionState.value = if (isDiscoverableMode) {
                         ConnectionState.Discoverable
@@ -510,7 +958,13 @@ class BluetoothHidController(
                     }
                 }
             } else {
+                synchronized(connectedLock) {
+                    connectedDeviceMap.clear()
+                    _connectedDevices.value = emptyList()
+                }
                 activeDevice = null
+                _activeTargetAddress.value = null
+                pendingSwitchTarget = null
                 _connectionState.value = ConnectionState.Unregistered
             }
         }
@@ -519,8 +973,18 @@ class BluetoothHidController(
             val name = safeDeviceName(device)
             when (state) {
                 BluetoothProfile.STATE_CONNECTED -> {
+                    synchronized(connectedLock) {
+                        connectedDeviceMap[device.address] = device
+                        publishConnectedLocked()
+                    }
+                    val prev = activeDevice
+                    if (prev != null && prev.address != device.address) {
+                        clearInputsForHandoff()
+                    }
                     activeDevice = device
-                    isDiscoverableMode = false
+                    _activeTargetAddress.value = device.address
+                    pendingSwitchTarget = null
+                    clearDiscoverableState()
                     lastReportTimestampMs.set(System.currentTimeMillis())
                     _connectionState.value = ConnectionState.Connected(name, device.address)
                     val host = HostOsDetector.toHostDevice(device)
@@ -529,15 +993,46 @@ class BluetoothHidController(
                     refreshBondedDevices()
                 }
                 BluetoothProfile.STATE_CONNECTING -> {
+                    pendingSwitchTarget = device.address to name
                     _connectionState.value = ConnectionState.Connecting(name, device.address)
                 }
                 BluetoothProfile.STATE_DISCONNECTING -> {
-                    _connectionState.value = ConnectionState.Disconnecting(name, device.address)
+                    val switchTarget = pendingSwitchTarget
+                    if (switchTarget == null || switchTarget.first == device.address) {
+                        _connectionState.value = ConnectionState.Disconnecting(name, device.address)
+                    }
                 }
                 BluetoothProfile.STATE_DISCONNECTED -> {
+                    val fallback = synchronized(connectedLock) {
+                        connectedDeviceMap.remove(device.address)
+                        publishConnectedLocked()
+                        connectedDeviceMap.values.firstOrNull()
+                    }
+                    val switchTarget = pendingSwitchTarget
+                    if (switchTarget != null && switchTarget.first != device.address) {
+                        // Mid-handoff disconnect of the previous host — keep showing target Connecting…
+                        if (activeDevice?.address == device.address) {
+                            activeDevice = null
+                            activeButtonMask.set(MouseButtons.NONE)
+                            resetRemainders()
+                        }
+                        _connectionState.value = ConnectionState.Connecting(switchTarget.second, switchTarget.first)
+                        return
+                    }
+                    if (switchTarget?.first == device.address) {
+                        pendingSwitchTarget = null
+                    }
                     if (activeDevice?.address == device.address) {
-                        activeDevice = null
                         activeButtonMask.set(MouseButtons.NONE)
+                        resetRemainders()
+                        if (fallback != null) {
+                            activeDevice = fallback
+                            _activeTargetAddress.value = fallback.address
+                            _connectionState.value = ConnectionState.Connected(safeDeviceName(fallback), fallback.address)
+                            return
+                        }
+                        activeDevice = null
+                        _activeTargetAddress.value = null
                     }
                     _connectionState.value = if (isRegistered) {
                         if (isDiscoverableMode) ConnectionState.Discoverable else ConnectionState.Ready

@@ -74,24 +74,37 @@ class DevicePreferencesRepo(private val context: Context) {
         }
     }
 
+    /**
+     * Refreshes friendly Bluetooth names for already-saved hosts only (never auto-inserts
+     * unrelated paired devices like earbuds or watches) and prunes legacy auto-imported
+     * entries that have never connected (`lastConnectedEpochMs <= 0L`).
+     */
     suspend fun syncBondedDevices(bonded: List<HostDevice>) {
+        val bondedByAddr = bonded.associateBy { it.address }
         update { prefs ->
-            val byAddr = prefs.savedDevices.associateBy { it.address }.toMutableMap()
-            for (device in bonded) {
-                val existing = byAddr[device.address]
-                if (existing == null) {
-                    byAddr[device.address] = device.copy(
-                        mouseDpi = prefs.defaultMouseDpi,
-                        mouseAcceleration = prefs.defaultMouseAcceleration,
-                        trackpadSpeed = prefs.defaultTrackpadSpeed
-                    )
-                } else if (existing.name != device.name && device.name.isNotBlank()) {
-                    byAddr[device.address] = existing.copy(name = device.name)
+            val cleaned = prefs.savedDevices
+                .filter { it.lastConnectedEpochMs > 0L }
+                .map { existing ->
+                    val fresh = bondedByAddr[existing.address]
+                    if (fresh != null && fresh.name.isNotBlank() && fresh.name != existing.name) {
+                        existing.copy(name = fresh.name)
+                    } else {
+                        existing
+                    }
                 }
-            }
+                .sortedByDescending { it.lastConnectedEpochMs }
             prefs.copy(
-                savedDevices = byAddr.values.sortedByDescending { it.lastConnectedEpochMs }
+                savedDevices = cleaned,
+                lastActiveAddress = prefs.lastActiveAddress?.takeIf { addr ->
+                    cleaned.any { it.address == addr }
+                }
             )
+        }
+    }
+
+    suspend fun setLastActiveAddress(address: String?) {
+        update { prefs ->
+            if (prefs.lastActiveAddress == address) prefs else prefs.copy(lastActiveAddress = address)
         }
     }
 
@@ -197,6 +210,18 @@ class DevicePreferencesRepo(private val context: Context) {
 
     suspend fun setComboFullscreen(fullscreen: Boolean) {
         update { it.copy(comboFullscreenKeyboard = fullscreen) }
+    }
+
+    suspend fun setMouseTrackingMode(mode: com.uncanny.polygamouse.domain.model.MouseTrackingMode) {
+        update { it.copy(mouseTrackingMode = mode) }
+    }
+
+    suspend fun setSurfaceProfile(profile: com.uncanny.polygamouse.domain.model.SurfaceProfile) {
+        update { it.copy(surfaceProfile = profile) }
+    }
+
+    suspend fun setMouseSmoothing(smoothing: Float) {
+        update { it.copy(mouseSmoothing = smoothing.coerceIn(0f, 1f)) }
     }
 
     companion object {

@@ -105,12 +105,10 @@ class TapticHapticEngine(context: Context) {
                             )
                         }
                         Pattern.SCROLL_TICK -> {
-                            val prim = if (hasLowTick) {
-                                VibrationEffect.Composition.PRIMITIVE_LOW_TICK
-                            } else {
-                                VibrationEffect.Composition.PRIMITIVE_TICK
-                            }
-                            addPrimitive(prim, (0.32f * scale).coerceIn(0.08f, 1f))
+                            addPrimitive(
+                                VibrationEffect.Composition.PRIMITIVE_TICK,
+                                (0.52f * scale).coerceIn(0.12f, 1f)
+                            )
                         }
                         Pattern.GESTURE_COMMIT -> {
                             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -181,6 +179,7 @@ class TapticHapticEngine(context: Context) {
                     Pattern.SECONDARY_CLICK, Pattern.GESTURE_COMMIT, Pattern.DRAG_ENGAGED -> 22L
                     Pattern.CONNECTED -> 26L
                     Pattern.CLICK_DOWN -> 14L
+                    Pattern.SCROLL_TICK -> 10L
                     else -> 8L
                 }
                 vib.vibrate(VibrationEffect.createOneShot(durationMs, VibrationEffect.DEFAULT_AMPLITUDE))
@@ -196,6 +195,6 @@ class TapticHapticEngine(context: Context) {
     }
 
     companion object {
-        private const val SCROLL_TICK_MIN_INTERVAL_MS = 28L
+        private const val SCROLL_TICK_MIN_INTERVAL_MS = 32L
     }
 }
