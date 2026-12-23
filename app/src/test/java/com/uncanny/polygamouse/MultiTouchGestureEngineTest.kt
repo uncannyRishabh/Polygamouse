@@ -1,0 +1,114 @@
+package com.uncanny.polygamouse
+
+import com.uncanny.polygamouse.domain.gesture.GestureEvent
+import com.uncanny.polygamouse.domain.gesture.MultiTouchGestureEngine
+import com.uncanny.polygamouse.domain.gesture.TouchPoint
+import com.uncanny.polygamouse.domain.model.GestureAction
+import com.uncanny.polygamouse.domain.model.MouseButtons
+import com.uncanny.polygamouse.domain.model.TrackpadGestureConfig
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class MultiTouchGestureEngineTest {
+
+    @Test
+    fun singleFingerTap_emitsLeftClick() {
+        val events = mutableListOf<GestureEvent>()
+        val engine = MultiTouchGestureEngine { events.add(it) }
+
+        engine.onTouchFrame(listOf(TouchPoint(1, 100f, 100f)), 0L)
+        engine.onTouchFrame(listOf(TouchPoint(1, 102f, 101f)), 50L)
+        engine.onTouchFrame(emptyList(), 90L)
+
+        assertTrue(events.any { it is GestureEvent.Click && it.buttonMask == MouseButtons.LEFT })
+    }
+
+    @Test
+    fun twoFingerTap_emitsRightClick() {
+        val events = mutableListOf<GestureEvent>()
+        val engine = MultiTouchGestureEngine { events.add(it) }
+
+        engine.onTouchFrame(listOf(TouchPoint(1, 100f, 100f), TouchPoint(2, 160f, 100f)), 0L)
+        engine.onTouchFrame(emptyList(), 80L)
+
+        assertTrue(events.any { it is GestureEvent.Click && it.buttonMask == MouseButtons.RIGHT })
+    }
+
+    @Test
+    fun twoFingerScroll_respectsNaturalVsClassicDirection() {
+        val naturalEvents = mutableListOf<GestureEvent>()
+        val naturalEngine = MultiTouchGestureEngine { naturalEvents.add(it) }.apply {
+            naturalScroll = true
+        }
+        naturalEngine.onTouchFrame(listOf(TouchPoint(1, 100f, 100f), TouchPoint(2, 160f, 100f)), 0L)
+        naturalEngine.onTouchFrame(listOf(TouchPoint(1, 100f, 140f), TouchPoint(2, 160f, 140f)), 20L)
+
+        val naturalScrollEvent = naturalEvents.filterIsInstance<GestureEvent.Scroll>().first()
+        assertTrue(naturalScrollEvent.wheelY > 0)
+
+        val classicEvents = mutableListOf<GestureEvent>()
+        val classicEngine = MultiTouchGestureEngine { classicEvents.add(it) }.apply {
+            naturalScroll = false
+        }
+        classicEngine.onTouchFrame(listOf(TouchPoint(1, 100f, 100f), TouchPoint(2, 160f, 100f)), 0L)
+        classicEngine.onTouchFrame(listOf(TouchPoint(1, 100f, 140f), TouchPoint(2, 160f, 140f)), 20L)
+
+        val classicScrollEvent = classicEvents.filterIsInstance<GestureEvent.Scroll>().first()
+        assertTrue(classicScrollEvent.wheelY < 0)
+    }
+
+    @Test
+    fun threeFingerSwipeUp_triggersMissionControl() {
+        val events = mutableListOf<GestureEvent>()
+        val engine = MultiTouchGestureEngine { events.add(it) }
+
+        val start = listOf(TouchPoint(1, 100f, 300f), TouchPoint(2, 150f, 300f), TouchPoint(3, 200f, 300f))
+        val end = listOf(TouchPoint(1, 100f, 140f), TouchPoint(2, 150f, 140f), TouchPoint(3, 200f, 140f))
+        engine.onTouchFrame(start, 0L)
+        engine.onTouchFrame(end, 60L)
+        engine.onTouchFrame(emptyList(), 100L)
+
+        val triggered = events.filterIsInstance<GestureEvent.TriggerAction>()
+        assertEquals(1, triggered.size)
+        assertEquals(GestureAction.MISSION_CONTROL, triggered.first().action)
+    }
+
+    @Test
+    fun threeFingerDrag_holdsLeftButtonAndMoves() {
+        val events = mutableListOf<GestureEvent>()
+        val engine = MultiTouchGestureEngine { events.add(it) }.apply {
+            gestureConfig = TrackpadGestureConfig(threeFingerDrag = true)
+        }
+
+        val start = listOf(TouchPoint(1, 100f, 200f), TouchPoint(2, 150f, 200f), TouchPoint(3, 200f, 200f))
+        val moved = listOf(TouchPoint(1, 140f, 220f), TouchPoint(2, 190f, 220f), TouchPoint(3, 240f, 220f))
+        engine.onTouchFrame(start, 0L)
+        engine.onTouchFrame(moved, 20L)
+        engine.onTouchFrame(emptyList(), 80L)
+
+        assertTrue(events.any { it is GestureEvent.ButtonState && it.buttonMask == MouseButtons.LEFT && it.pressed })
+        assertTrue(events.any { it is GestureEvent.Move })
+        assertTrue(events.any { it is GestureEvent.ButtonState && it.buttonMask == MouseButtons.LEFT && !it.pressed })
+    }
+
+    @Test
+    fun fiveFingerSpread_triggersShowDesktop() {
+        val events = mutableListOf<GestureEvent>()
+        val engine = MultiTouchGestureEngine { events.add(it) }
+
+        val tight = listOf(
+            TouchPoint(1, 180f, 200f), TouchPoint(2, 200f, 180f),
+            TouchPoint(3, 220f, 200f), TouchPoint(4, 200f, 220f), TouchPoint(5, 200f, 200f)
+        )
+        val spread = listOf(
+            TouchPoint(1, 40f, 200f), TouchPoint(2, 200f, 40f),
+            TouchPoint(3, 360f, 200f), TouchPoint(4, 200f, 360f), TouchPoint(5, 200f, 200f)
+        )
+        engine.onTouchFrame(tight, 0L)
+        engine.onTouchFrame(spread, 90L)
+
+        val triggered = events.filterIsInstance<GestureEvent.TriggerAction>()
+        assertEquals(GestureAction.SHOW_DESKTOP, triggered.first().action)
+    }
+}

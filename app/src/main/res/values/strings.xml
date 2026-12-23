@@ -1,3 +1,9 @@
 <resources>
-    <string name="app_name">My Application</string>
+    <string name="app_name">Polygamouse</string>
+    <string name="hid_notification_channel_name">Bluetooth HID Connection</string>
+    <string name="hid_notification_channel_desc">Keeps your mouse, trackpad, and keyboard connected to your computer.</string>
+    <string name="hid_notification_title">Polygamouse Active</string>
+    <string name="hid_notification_text_idle">Ready to connect to a Bluetooth host</string>
+    <string name="hid_notification_text_connected">Connected to %1$s</string>
+    <string name="hid_notification_action_disconnect">Disconnect</string>
 </resources>
