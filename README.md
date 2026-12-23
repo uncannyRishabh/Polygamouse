@@ -1,4 +1,4 @@
-![Polygamouse Banner](banner.png)
+![Polygamouse Banner](banner.svg)
 
 # Polygamouse
 
