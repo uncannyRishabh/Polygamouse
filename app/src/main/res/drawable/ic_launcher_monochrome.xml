@@ -1,0 +1,59 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- Whiskers -->
+    <path
+        android:pathData="M34.2,62.2L26.0,61.2 M35.0,65.6L27.2,68.4 M73.8,62.2L82.0,61.2 M73.0,65.6L80.8,68.4"
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="1.65"
+        android:strokeLineCap="round" />
+
+    <!-- Outline-style monochrome mouse head & ears for Material You themed icons -->
+    <path
+        android:pathData="M45.0,44.0A11.4,11.4 0 1,0 36.0,55.6C34.0,57.6 33.4,61.4 34.6,65.2C36.6,70.4 43.8,74.8 54,74.8C64.2,74.8 71.4,70.4 73.4,65.2C74.6,61.4 74.0,57.6 72.0,55.6A11.4,11.4 0 1,0 63.0,44.0C60.2,41.9 57.2,40.8 54,40.8C50.8,40.8 47.8,41.9 45.0,44.0Z"
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="2.4"
+        android:strokeLineJoin="round" />
+
+    <!-- Inner Ear Arcs -->
+    <path
+        android:pathData="M29.4,43.0C30.8,37.8 37.8,36.8 41.2,41.4"
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="1.75"
+        android:strokeLineCap="round" />
+    <path
+        android:pathData="M78.6,43.0C77.2,37.8 70.2,36.8 66.8,41.4"
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="1.75"
+        android:strokeLineCap="round" />
+
+    <!-- Left Eye -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M44.2,54.0A2.35,3.2 0 1,1 44.2,60.4A2.35,3.2 0 1,1 44.2,54.0Z" />
+
+    <!-- Right Eye (Wink Arc) -->
+    <path
+        android:pathData="M59.6,57.8Q63.6,53.4 67.6,57.8"
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="2.0"
+        android:strokeLineCap="round" />
+
+    <!-- Nose -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M54,65.2C52.6,64.8 50.9,63.3 50.9,62.0C50.9,60.9 52.3,60.5 54,60.5C55.7,60.5 57.1,60.9 57.1,62.0C57.1,63.3 55.4,64.8 54,65.2Z" />
+
+    <!-- Smile Mouth -->
+    <path
+        android:pathData="M54,64.8L54,66.6 M48.8,67.0Q51.4,70.2 54,66.6Q56.6,70.2 59.2,67.0"
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="1.55"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+
+</vector>
