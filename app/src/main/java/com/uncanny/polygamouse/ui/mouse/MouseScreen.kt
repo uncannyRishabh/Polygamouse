@@ -1,8 +1,11 @@
 package com.uncanny.polygamouse.ui.mouse
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -32,6 +35,8 @@ import androidx.compose.material.icons.rounded.Sensors
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.StopCircle
 import androidx.compose.material.icons.rounded.WarningAmber
+import androidx.compose.material3.ButtonGroupDefaults
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilledTonalIconButton
@@ -43,6 +48,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.ToggleButton
+import androidx.compose.material3.ToggleButtonDefaults
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -53,14 +61,18 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.tooling.preview.Devices
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
@@ -78,6 +90,7 @@ import kotlin.math.roundToInt
  *  - Lower zone: Desk Surface / Air (Gyro) switcher, smart tilt-calibration diagnostics
  *    with auto-recalibrate warnings, Hold-to-Move Clutch / Lock toggle, and live DPI slider.
  */
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun MouseScreen(
     trackingMode: MouseTrackingMode,
@@ -207,54 +220,77 @@ fun MouseScreen(
         Surface(
             modifier = deckModifier,
             color = MaterialTheme.colorScheme.surfaceContainer,
-            shape = RoundedCornerShape(28.dp),
-            border = BorderStroke(
-                width = if (motionActive || needsRecalibrationAttention) 1.5.dp else 1.dp,
-                color = borderColor
-            )
+            shape = RoundedCornerShape(30.dp),
+            tonalElevation = 2.dp,
+            border = if (motionActive || needsRecalibrationAttention) {
+                BorderStroke(1.5.dp, borderColor)
+            } else {
+                null
+            }
         ) {
             Column(
                 modifier = Modifier.padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+                verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                // Mode toggle: Air (default, left) vs Surface (right)
+                // Connected M3 Expressive Mode Switcher: Air (default, left) | Surface (right)
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    FilterChip(
-                        selected = trackingMode == MouseTrackingMode.AIR,
-                        enabled = hasGyroscope,
-                        onClick = {
-                            onHapticClickDown()
-                            onTrackingModeChange(MouseTrackingMode.AIR)
-                        },
-                        label = { Text(MouseTrackingMode.AIR.label) },
-                        leadingIcon = {
+                    val modeToggleColors = ToggleButtonDefaults.colors(
+                        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        contentColor = MaterialTheme.colorScheme.onSurface,
+                        checkedContainerColor = MaterialTheme.colorScheme.primary,
+                        checkedContentColor = MaterialTheme.colorScheme.onPrimary
+                    )
+                    Row(
+                        modifier = Modifier.weight(1f),
+                        horizontalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        ToggleButton(
+                            checked = trackingMode == MouseTrackingMode.AIR,
+                            enabled = hasGyroscope,
+                            onCheckedChange = {
+                                onHapticClickDown()
+                                onTrackingModeChange(MouseTrackingMode.AIR)
+                            },
+                            shapes = ButtonGroupDefaults.connectedLeadingButtonShapes(),
+                            colors = modeToggleColors,
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(42.dp)
+                        ) {
                             Icon(
                                 imageVector = Icons.Rounded.Air,
                                 contentDescription = null,
                                 modifier = Modifier.size(16.dp)
                             )
+                            Spacer(Modifier.width(5.dp))
+                            Text(MouseTrackingMode.AIR.label, maxLines = 1)
                         }
-                    )
-                    FilterChip(
-                        selected = trackingMode == MouseTrackingMode.SURFACE,
-                        onClick = {
-                            onHapticClickDown()
-                            onTrackingModeChange(MouseTrackingMode.SURFACE)
-                        },
-                        label = { Text(MouseTrackingMode.SURFACE.label) },
-                        leadingIcon = {
+                        ToggleButton(
+                            checked = trackingMode == MouseTrackingMode.SURFACE,
+                            onCheckedChange = {
+                                onHapticClickDown()
+                                onTrackingModeChange(MouseTrackingMode.SURFACE)
+                            },
+                            shapes = ButtonGroupDefaults.connectedTrailingButtonShapes(),
+                            colors = modeToggleColors,
+                            modifier = Modifier
+                                .weight(1.15f)
+                                .height(42.dp)
+                        ) {
                             Icon(
                                 imageVector = Icons.Rounded.Desk,
                                 contentDescription = null,
                                 modifier = Modifier.size(16.dp)
                             )
+                            Spacer(Modifier.width(5.dp))
+                            Text(MouseTrackingMode.SURFACE.label, maxLines = 1)
                         }
-                    )
-                    Spacer(Modifier.weight(1f))
+                    }
 
                     FilledTonalIconButton(
                         onClick = {
@@ -314,28 +350,50 @@ fun MouseScreen(
                     }
                 }
 
-                // Smart Calibration & Tilt Status Row
+                // Smart Calibration & Tilt Status Row with expressive semantic squircle badge
+                val statusContainer by animateColorAsState(
+                    targetValue = when {
+                        needsRecalibrationAttention -> MaterialTheme.colorScheme.errorContainer
+                        surfaceDiagnostics.state == SurfaceCalibrationState.LIFTED &&
+                            trackingMode == MouseTrackingMode.SURFACE -> MaterialTheme.colorScheme.secondaryContainer
+                        motionActive -> MaterialTheme.colorScheme.tertiaryContainer
+                        else -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f)
+                    },
+                    label = "mouseStatusBg"
+                )
+                val statusTint by animateColorAsState(
+                    targetValue = when {
+                        needsRecalibrationAttention -> MaterialTheme.colorScheme.onErrorContainer
+                        surfaceDiagnostics.state == SurfaceCalibrationState.LIFTED &&
+                            trackingMode == MouseTrackingMode.SURFACE -> MaterialTheme.colorScheme.onSecondaryContainer
+                        motionActive -> MaterialTheme.colorScheme.onTertiaryContainer
+                        else -> MaterialTheme.colorScheme.onPrimaryContainer
+                    },
+                    label = "mouseStatusTint"
+                )
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    Icon(
-                        imageVector = if (isWarningState) {
-                            Icons.Rounded.WarningAmber
-                        } else {
-                            Icons.Rounded.Sensors
-                        },
-                        contentDescription = null,
-                        tint = when {
-                            needsRecalibrationAttention -> MaterialTheme.colorScheme.error
-                            surfaceDiagnostics.state == SurfaceCalibrationState.LIFTED &&
-                                trackingMode == MouseTrackingMode.SURFACE -> MaterialTheme.colorScheme.tertiary
-                            motionActive -> MaterialTheme.colorScheme.primary
-                            else -> MaterialTheme.colorScheme.onSurfaceVariant
-                        },
-                        modifier = Modifier.size(20.dp)
-                    )
+                    Surface(
+                        color = statusContainer,
+                        shape = RoundedCornerShape(13.dp),
+                        modifier = Modifier.size(38.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = if (isWarningState) {
+                                    Icons.Rounded.WarningAmber
+                                } else {
+                                    Icons.Rounded.Sensors
+                                },
+                                contentDescription = null,
+                                tint = statusTint,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                    }
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = when {
@@ -384,50 +442,17 @@ fun MouseScreen(
                                 surfaceDiagnostics.state == SurfaceCalibrationState.TILT_DRIFTED) &&
                                 surfaceDiagnostics.calibrationProgress > 0f)
                         ))
-                val progressAlpha by animateFloatAsState(
-                    targetValue = if (showProgress) 1f else 0f,
-                    label = "calRailAlpha"
-                )
                 val targetProgress = when {
                     trackingMode == MouseTrackingMode.AIR && isCalibrating -> null
                     else -> surfaceDiagnostics.calibrationProgress.coerceIn(0f, 1f)
                 }
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(4.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(2.dp)
-                            .background(
-                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.28f),
-                                shape = CircleShape
-                            )
-                    )
-                    if (progressAlpha > 0.01f) {
-                        if (targetProgress == null) {
-                            LinearProgressIndicator(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(4.dp)
-                                    .clip(CircleShape)
-                            )
-                        } else {
-                            LinearProgressIndicator(
-                                progress = { targetProgress },
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(4.dp)
-                                    .clip(CircleShape)
-                            )
-                        }
-                    }
-                }
+                MotionStatusRail(
+                    visible = showProgress,
+                    progress = targetProgress,
+                    modifier = Modifier.fillMaxWidth()
+                )
 
-                // Hold-to-Move Clutch Pad + Lock Toggle
+                // Hold-to-Move Clutch Pad + expressive Lock Toggle
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -439,7 +464,7 @@ fun MouseScreen(
                         locked = clutchLocked,
                         modifier = Modifier
                             .weight(1f)
-                            .height(52.dp),
+                            .height(54.dp),
                         onHoldChanged = { holding ->
                             if (!clutchLocked) {
                                 if (holding) onHapticClickDown() else onHapticClickRelease()
@@ -448,6 +473,11 @@ fun MouseScreen(
                         }
                     )
 
+                    val lockCorner by animateDpAsState(
+                        targetValue = if (clutchLocked) 27.dp else 18.dp,
+                        animationSpec = MaterialTheme.motionScheme.fastSpatialSpec(),
+                        label = "lockCorner"
+                    )
                     FilledTonalButton(
                         onClick = {
                             val next = !clutchLocked
@@ -456,7 +486,19 @@ fun MouseScreen(
                             onClutchChanged(next)
                         },
                         enabled = hasMotionSensor,
-                        modifier = Modifier.height(52.dp)
+                        shape = RoundedCornerShape(lockCorner),
+                        colors = if (clutchLocked) {
+                            ButtonDefaults.buttonColors(
+                                containerColor = MaterialTheme.colorScheme.primary,
+                                contentColor = MaterialTheme.colorScheme.onPrimary
+                            )
+                        } else {
+                            ButtonDefaults.filledTonalButtonColors(
+                                containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                                contentColor = MaterialTheme.colorScheme.onSecondaryContainer
+                            )
+                        },
+                        modifier = Modifier.height(54.dp)
                     ) {
                         Icon(
                             imageVector = if (clutchLocked) Icons.Rounded.Lock else Icons.Rounded.LockOpen,
@@ -468,7 +510,7 @@ fun MouseScreen(
                     }
                 }
 
-                // Live DPI Slider + Acceleration chip
+                // Live DPI Slider with tabular numeric pill + Acceleration chip
                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -477,18 +519,33 @@ fun MouseScreen(
                     ) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.Speed,
                                 contentDescription = null,
-                                modifier = Modifier.size(16.dp),
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                modifier = Modifier.size(18.dp),
+                                tint = MaterialTheme.colorScheme.primary
                             )
                             Text(
-                                text = "Mouse DPI: $dpi",
-                                style = MaterialTheme.typography.labelLarge
+                                text = "DPI",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
+                            Surface(
+                                color = MaterialTheme.colorScheme.surfaceContainerHighest,
+                                shape = RoundedCornerShape(50)
+                            ) {
+                                Text(
+                                    text = dpi.toString(),
+                                    style = MaterialTheme.typography.labelLarge.copy(
+                                        fontFeatureSettings = "tnum",
+                                        fontWeight = FontWeight.Bold
+                                    ),
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp)
+                                )
+                            }
                         }
                         FilterChip(
                             selected = accelerationEnabled,
@@ -548,6 +605,7 @@ fun MouseScreen(
     }
 }
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun MouseHardwareButton(
     label: String,
@@ -557,15 +615,50 @@ private fun MouseHardwareButton(
 ) {
     var pressed by remember { mutableStateOf(false) }
     val currentCallback by rememberUpdatedState(onPressChanged)
-    val corner by animateDpAsState(if (pressed) 18.dp else 30.dp, label = "btnCorner")
-    val bgColor by animateColorAsState(
-        if (pressed) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerLow,
+    val cornerState = animateDpAsState(
+        targetValue = if (pressed) 18.dp else 30.dp,
+        animationSpec = MaterialTheme.motionScheme.fastSpatialSpec(),
+        label = "btnCorner"
+    )
+    val scaleState = animateFloatAsState(
+        targetValue = if (pressed) 0.975f else 1f,
+        animationSpec = MaterialTheme.motionScheme.fastSpatialSpec(),
+        label = "btnScale"
+    )
+    val bgColorState = animateColorAsState(
+        targetValue = if (pressed) {
+            MaterialTheme.colorScheme.primaryContainer
+        } else {
+            MaterialTheme.colorScheme.surfaceContainer
+        },
         label = "btnBg"
     )
+    val borderColor = MaterialTheme.colorScheme.primary
+    val borderWidthPx = with(LocalDensity.current) { 2.dp.toPx() }
+    val borderStroke = remember(borderWidthPx) { Stroke(width = borderWidthPx) }
 
-    Surface(
+    Column(
         modifier = modifier
-            .clip(RoundedCornerShape(corner))
+            .graphicsLayer {
+                val s = scaleState.value
+                scaleX = s
+                scaleY = s
+            }
+            .drawBehind {
+                val r = cornerState.value.toPx()
+                val cr = CornerRadius(r, r)
+                drawRoundRect(color = bgColorState.value, cornerRadius = cr)
+                if (pressed) {
+                    val half = borderWidthPx * 0.5f
+                    drawRoundRect(
+                        color = borderColor,
+                        topLeft = Offset(half, half),
+                        size = Size(size.width - borderWidthPx, size.height - borderWidthPx),
+                        cornerRadius = CornerRadius((r - half).coerceAtLeast(0f)),
+                        style = borderStroke
+                    )
+                }
+            }
             .semantics { contentDescription = subtitle }
             .pointerInput(Unit) {
                 awaitEachGesture {
@@ -583,36 +676,32 @@ private fun MouseHardwareButton(
                     }
                 }
             },
-        color = bgColor,
-        shape = RoundedCornerShape(corner),
-        border = BorderStroke(
-            width = if (pressed) 2.dp else 1.dp,
-            color = if (pressed) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
-        )
+        verticalArrangement = Arrangement.Center,
+        horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        Column(
-            modifier = Modifier.fillMaxSize(),
-            verticalArrangement = Arrangement.Center,
-            horizontalAlignment = Alignment.CenterHorizontally
-        ) {
-            Text(
-                text = label,
-                style = MaterialTheme.typography.titleMedium,
-                color = if (pressed) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface
-            )
-            Text(
-                text = subtitle,
-                style = MaterialTheme.typography.labelSmall,
-                color = if (pressed) {
-                    MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.78f)
-                } else {
-                    MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
-                }
-            )
-        }
+        Text(
+            text = label,
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.Bold,
+            color = if (pressed) {
+                MaterialTheme.colorScheme.onPrimaryContainer
+            } else {
+                MaterialTheme.colorScheme.onSurface
+            }
+        )
+        Text(
+            text = subtitle,
+            style = MaterialTheme.typography.labelSmall,
+            color = if (pressed) {
+                MaterialTheme.colorScheme.onPrimaryContainer
+            } else {
+                MaterialTheme.colorScheme.onSurfaceVariant
+            }
+        )
     }
 }
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun AuxMouseButton(
     label: String,
@@ -621,14 +710,47 @@ private fun AuxMouseButton(
 ) {
     var pressed by remember { mutableStateOf(false) }
     val currentCallback by rememberUpdatedState(onPressChanged)
-    val bgColor by animateColorAsState(
-        if (pressed) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainerLow,
+    val scaleState = animateFloatAsState(
+        targetValue = if (pressed) 0.97f else 1f,
+        animationSpec = MaterialTheme.motionScheme.fastSpatialSpec(),
+        label = "auxScale"
+    )
+    val cornerState = animateDpAsState(
+        targetValue = if (pressed) 12.dp else 18.dp,
+        animationSpec = MaterialTheme.motionScheme.fastSpatialSpec(),
+        label = "auxCorner"
+    )
+    val bgColorState = animateColorAsState(
+        if (pressed) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainer,
         label = "auxBg"
     )
+    val borderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.7f)
+    val borderWidthPx = with(LocalDensity.current) { 1.5.dp.toPx() }
+    val borderStroke = remember(borderWidthPx) { Stroke(width = borderWidthPx) }
 
-    Surface(
+    Box(
+        contentAlignment = Alignment.Center,
         modifier = modifier
-            .clip(RoundedCornerShape(16.dp))
+            .graphicsLayer {
+                val s = scaleState.value
+                scaleX = s
+                scaleY = s
+            }
+            .drawBehind {
+                val r = cornerState.value.toPx()
+                val cr = CornerRadius(r, r)
+                drawRoundRect(color = bgColorState.value, cornerRadius = cr)
+                if (pressed) {
+                    val half = borderWidthPx * 0.5f
+                    drawRoundRect(
+                        color = borderColor,
+                        topLeft = Offset(half, half),
+                        size = Size(size.width - borderWidthPx, size.height - borderWidthPx),
+                        cornerRadius = CornerRadius((r - half).coerceAtLeast(0f)),
+                        style = borderStroke
+                    )
+                }
+            }
             .pointerInput(Unit) {
                 awaitEachGesture {
                     val down = awaitPointerEvent()
@@ -644,18 +766,17 @@ private fun AuxMouseButton(
                         currentCallback(false)
                     }
                 }
-            },
-        color = bgColor,
-        shape = RoundedCornerShape(16.dp),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+            }
     ) {
-        Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelLarge,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        }
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelLarge,
+            color = if (pressed) {
+                MaterialTheme.colorScheme.onSecondaryContainer
+            } else {
+                MaterialTheme.colorScheme.onSurface
+            }
+        )
     }
 }
 
@@ -671,20 +792,18 @@ private fun ScrollWheelControl(
     val currentNatural by rememberUpdatedState(naturalScroll)
     val density = LocalDensity.current
     val stepPx = remember(density) { with(density) { 14.dp.toPx() } }
+    val notchSpacingPx = remember(density) { with(density) { 16.dp.toPx() } }
     var wheelPhasePx by remember { mutableFloatStateOf(0f) }
     var active by remember { mutableStateOf(false) }
 
-    val notchColor = if (active) {
-        MaterialTheme.colorScheme.primary
-    } else {
-        MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
-    }
+    val notchBaseColor = MaterialTheme.colorScheme.onSurfaceVariant
+    val notchActiveColor = MaterialTheme.colorScheme.primary
 
     Surface(
         modifier = modifier
             .clip(RoundedCornerShape(37.dp))
             .semantics { contentDescription = "Scroll wheel" }
-            .pointerInput(stepPx) {
+            .pointerInput(stepPx, notchSpacingPx) {
                 awaitEachGesture {
                     val down = awaitPointerEvent()
                     val first = down.changes.firstOrNull { it.pressed } ?: return@awaitEachGesture
@@ -701,8 +820,10 @@ private fun ScrollWheelControl(
                         val dy = change.position.y - lastY
                         lastY = change.position.y
                         totalMove += abs(dy)
-                        wheelPhasePx = (wheelPhasePx + dy) % 24f
-                        val sign = if (currentNatural) 1f else -1f
+                        // Wrap cleanly modulo notchSpacingPx so wheel notches NEVER visually snap/jump
+                        wheelPhasePx = ((wheelPhasePx + dy) % notchSpacingPx + notchSpacingPx) % notchSpacingPx
+                        // Invert Mouse Mode's default wheel sign relative to Trackpad so physical wheel direction matches expectations
+                        val sign = if (currentNatural) -1f else 1f
                         accumY += dy * sign
 
                         var notches = 0
@@ -722,33 +843,45 @@ private fun ScrollWheelControl(
                     }
                 }
             },
-        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        color = if (active) {
+            MaterialTheme.colorScheme.surfaceContainerHighest
+        } else {
+            MaterialTheme.colorScheme.surfaceContainerHigh
+        },
+        tonalElevation = if (active) 4.dp else 2.dp,
         shape = RoundedCornerShape(37.dp),
-        border = BorderStroke(
-            width = if (active) 1.5.dp else 1.dp,
-            color = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)
-        )
+        border = if (active) {
+            BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary)
+        } else {
+            null
+        }
     ) {
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .drawWithCache {
-                    val spacing = 16.dp.toPx()
-                    val notchHeight = 3.dp.toPx()
+                    val spacing = notchSpacingPx
+                    val notchHeight = 3.2.dp.toPx()
                     val horizontalPadding = 16.dp.toPx()
                     val width = (size.width - horizontalPadding * 2).coerceAtLeast(8f)
                     val corner = CornerRadius(notchHeight / 2f, notchHeight / 2f)
+                    val rectSize = Size(width, notchHeight)
 
                     onDrawBehind {
-                        val offset = ((wheelPhasePx % spacing) + spacing) % spacing
-                        var y = offset - spacing
+                        val halfH = size.height / 2f
+                        var y = wheelPhasePx - spacing
                         while (y < size.height + spacing) {
-                            val centerDist = abs(y - size.height / 2f) / (size.height / 2f)
-                            val alpha = (1f - centerDist * 0.72f).coerceIn(0.12f, 1f)
+                            val centerDist = abs(y - halfH) / halfH
+                            val emphasis = (1f - centerDist * 0.78f).coerceIn(0.16f, 1f)
+                            val color = if (active && centerDist < 0.35f) {
+                                notchActiveColor.copy(alpha = emphasis)
+                            } else {
+                                notchBaseColor.copy(alpha = emphasis * 0.72f)
+                            }
                             drawRoundRect(
-                                color = notchColor.copy(alpha = alpha),
+                                color = color,
                                 topLeft = Offset(horizontalPadding, y),
-                                size = Size(width, notchHeight),
+                                size = rectSize,
                                 cornerRadius = corner
                             )
                             y += spacing
@@ -756,6 +889,50 @@ private fun ScrollWheelControl(
                     }
                 }
         )
+    }
+}
+
+@Composable
+private fun MotionStatusRail(
+    visible: Boolean,
+    progress: Float?,
+    modifier: Modifier = Modifier
+) {
+    Box(
+        modifier = modifier.height(4.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(2.dp)
+                .background(
+                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.28f),
+                    shape = CircleShape
+                )
+        )
+        AnimatedVisibility(
+            visible = visible,
+            enter = fadeIn(),
+            exit = fadeOut()
+        ) {
+            if (progress == null) {
+                LinearProgressIndicator(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(4.dp)
+                        .clip(CircleShape)
+                )
+            } else {
+                LinearProgressIndicator(
+                    progress = { progress },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(4.dp)
+                        .clip(CircleShape)
+                )
+            }
+        }
     }
 }
 
@@ -768,7 +945,7 @@ private fun ClutchHoldPad(
     modifier: Modifier = Modifier
 ) {
     val currentCallback by rememberUpdatedState(onHoldChanged)
-    val bgColor by animateColorAsState(
+    val bgColorState = animateColorAsState(
         when {
             !enabled -> MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.4f)
             active -> MaterialTheme.colorScheme.primaryContainer
@@ -776,10 +953,17 @@ private fun ClutchHoldPad(
         },
         label = "clutchBg"
     )
+    val cornerPx = with(LocalDensity.current) { 18.dp.toPx() }
 
-    Surface(
+    Box(
+        contentAlignment = Alignment.Center,
         modifier = modifier
-            .clip(RoundedCornerShape(18.dp))
+            .drawBehind {
+                drawRoundRect(
+                    color = bgColorState.value,
+                    cornerRadius = CornerRadius(cornerPx, cornerPx)
+                )
+            }
             .pointerInput(enabled) {
                 if (!enabled) return@pointerInput
                 awaitEachGesture {
@@ -794,35 +978,31 @@ private fun ClutchHoldPad(
                         currentCallback(false)
                     }
                 }
-            },
-        color = bgColor,
-        shape = RoundedCornerShape(18.dp)
+            }
     ) {
-        Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
-            Text(
-                text = when {
-                    !enabled -> "Unavailable"
-                    locked -> "Tracking Locked On"
-                    active -> "Moving Cursor…"
-                    else -> "Hold to Move"
-                },
-                style = MaterialTheme.typography.labelLarge,
-                color = if (active) {
-                    MaterialTheme.colorScheme.onPrimaryContainer
-                } else {
-                    MaterialTheme.colorScheme.onSurfaceVariant
-                }
-            )
-        }
+        Text(
+            text = when {
+                !enabled -> "Unavailable"
+                locked -> "Tracking Locked On"
+                active -> "Moving Cursor…"
+                else -> "Hold to Move"
+            },
+            style = MaterialTheme.typography.labelLarge,
+            color = if (active) {
+                MaterialTheme.colorScheme.onPrimaryContainer
+            } else {
+                MaterialTheme.colorScheme.onSurfaceVariant
+            }
+        )
     }
 }
 
-@Preview(name = "Mouse Phone", device = Devices.PHONE, showBackground = true)
-@Preview(name = "Mouse Foldable", device = Devices.FOLDABLE, showBackground = true)
-@Preview(name = "Mouse Tablet", device = Devices.TABLET, showBackground = true)
+@Preview(name = "Mouse Phone Dark", device = Devices.PHONE, showBackground = true)
+@Preview(name = "Mouse Foldable Dark", device = Devices.FOLDABLE, showBackground = true)
+@Preview(name = "Mouse Tablet Dark", device = Devices.TABLET, showBackground = true)
 @Composable
 private fun MouseScreenFormFactorPreview() {
-    PolygamouseTheme(darkTheme = true) {
+    PolygamouseTheme(darkTheme = true, dynamicColor = false) {
         Surface(color = MaterialTheme.colorScheme.background) {
             MouseScreen(
                 trackingMode = MouseTrackingMode.AIR,
@@ -834,6 +1014,38 @@ private fun MouseScreenFormFactorPreview() {
                 hasMotionSensor = true,
                 isCalibrating = false,
                 motionActive = false,
+                onTrackingModeChange = {},
+                onClutchChanged = {},
+                onRecalibrate = {},
+                onDpiChange = {},
+                onAccelerationToggle = {},
+                onButtonState = { _, _ -> },
+                onScroll = {},
+                onHapticClickDown = {},
+                onHapticClickRelease = {},
+                onHapticSecondaryClick = {},
+                onHapticScrollTick = {},
+                modifier = Modifier.padding(16.dp)
+            )
+        }
+    }
+}
+
+@Preview(name = "Mouse Phone Light", device = Devices.PHONE, showBackground = true)
+@Composable
+private fun MouseScreenLightPreview() {
+    PolygamouseTheme(darkTheme = false, dynamicColor = false) {
+        Surface(color = MaterialTheme.colorScheme.background) {
+            MouseScreen(
+                trackingMode = MouseTrackingMode.SURFACE,
+                surfaceDiagnostics = SurfaceDiagnostics(state = SurfaceCalibrationState.CALIBRATED),
+                dpi = 1200,
+                accelerationEnabled = true,
+                naturalScroll = true,
+                hasGyroscope = true,
+                hasMotionSensor = true,
+                isCalibrating = false,
+                motionActive = true,
                 onTrackingModeChange = {},
                 onClutchChanged = {},
                 onRecalibrate = {},

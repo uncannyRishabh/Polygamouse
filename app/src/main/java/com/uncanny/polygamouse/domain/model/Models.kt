@@ -21,6 +21,13 @@ enum class SurfaceProfile(val label: String) {
     DESK("Flat Desk")
 }
 
+@Serializable
+enum class AppThemeMode(val label: String) {
+    SYSTEM("System"),
+    LIGHT("Light"),
+    DARK("Dark")
+}
+
 enum class SurfaceCalibrationState {
     NO_SENSORS,
     UNCALIBRATED,
@@ -275,7 +282,9 @@ data class AppPreferences(
     val comboFullscreenKeyboard: Boolean = false,
     val mouseTrackingMode: MouseTrackingMode = MouseTrackingMode.AIR,
     val surfaceProfile: SurfaceProfile = SurfaceProfile.ADAPTIVE,
-    val mouseSmoothing: Float = 0.55f
+    val mouseSmoothing: Float = 0.55f,
+    val themeMode: AppThemeMode = AppThemeMode.SYSTEM,
+    val dynamicColor: Boolean = true
 )
 
 sealed interface HidAction {

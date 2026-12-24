@@ -59,12 +59,13 @@ import androidx.compose.material.icons.rounded.Mouse
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.TouchApp
 import androidx.compose.material3.ButtonGroupDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledIconToggleButton
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearWavyProgressIndicator
+import androidx.compose.material3.LoadingIndicator
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarDuration
@@ -74,27 +75,42 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.ToggleButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.RoundRect
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Outline
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
@@ -134,8 +150,14 @@ class MainActivity : ComponentActivity() {
 
         val app = application as PolygamouseApp
         setContent {
-            PolygamouseTheme {
-                PolygamouseRoot(app = app)
+            val prefs by app.preferencesRepo.preferencesFlow.collectAsStateWithLifecycle(
+                initialValue = AppPreferences()
+            )
+            PolygamouseTheme(
+                themeMode = prefs.themeMode,
+                dynamicColor = prefs.dynamicColor
+            ) {
+                PolygamouseRoot(app = app, prefs = prefs)
             }
         }
     }
@@ -143,13 +165,13 @@ class MainActivity : ComponentActivity() {
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-private fun PolygamouseRoot(app: PolygamouseApp) {
+private fun PolygamouseRoot(
+    app: PolygamouseApp,
+    prefs: AppPreferences
+) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
-    val prefs by app.preferencesRepo.preferencesFlow.collectAsStateWithLifecycle(
-        initialValue = AppPreferences()
-    )
     val connectionState by app.hidController.connectionState.collectAsStateWithLifecycle()
     val bondedDevices by app.hidController.bondedDevices.collectAsStateWithLifecycle()
     val connectedDevices by app.hidController.connectedDevices.collectAsStateWithLifecycle()
@@ -339,16 +361,13 @@ private fun PolygamouseRoot(app: PolygamouseApp) {
     val motionActive by sensorEngine.motionActive.collectAsStateWithLifecycle()
     val isRecordingTrace by sensorEngine.isRecordingTrace.collectAsStateWithLifecycle()
 
-    LaunchedEffect(mouseDpi, mouseAccel, prefs.surfaceProfile, prefs.mouseSmoothing) {
+    SideEffect {
         sensorEngine.updateTuning(
             dpi = mouseDpi,
             acceleration = mouseAccel,
             profile = prefs.surfaceProfile,
             smoothing = prefs.mouseSmoothing
         )
-    }
-
-    LaunchedEffect(prefs.mouseTrackingMode) {
         sensorEngine.setTrackingMode(prefs.mouseTrackingMode)
     }
 
@@ -380,6 +399,13 @@ private fun PolygamouseRoot(app: PolygamouseApp) {
 
     DisposableEffect(currentMode) {
         if (currentMode == InputMode.MOUSE) {
+            sensorEngine.updateTuning(
+                dpi = mouseDpi,
+                acceleration = mouseAccel,
+                profile = prefs.surfaceProfile,
+                smoothing = prefs.mouseSmoothing
+            )
+            sensorEngine.setTrackingMode(prefs.mouseTrackingMode)
             sensorEngine.start()
         } else {
             sensorEngine.stop()
@@ -472,16 +498,26 @@ private fun PolygamouseRoot(app: PolygamouseApp) {
                 }
             )
 
-            // Transient connecting/discoverable wavy indicator
-            if (connectionState is ConnectionState.Connecting ||
+            // Zero-shift reserved rail for transient connecting/registering/discoverable wavy indicator
+            val showTopWave = connectionState is ConnectionState.Connecting ||
                 connectionState == ConnectionState.Registering ||
                 connectionState == ConnectionState.Discoverable
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(6.dp)
+                    .padding(horizontal = 4.dp),
+                contentAlignment = Alignment.Center
             ) {
-                LinearWavyProgressIndicator(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 4.dp)
-                )
+                androidx.compose.animation.AnimatedVisibility(
+                    visible = showTopWave,
+                    enter = fadeIn(),
+                    exit = fadeOut()
+                ) {
+                    LinearWavyProgressIndicator(
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
             }
 
             // ── Primary Input Canvas ──────────────────────────────────────────────
@@ -711,6 +747,8 @@ private fun PolygamouseRoot(app: PolygamouseApp) {
     if (showSettingsSheet) {
         QuickSettingsSheet(
             activeDevice = activeDevice,
+            themeMode = prefs.themeMode,
+            dynamicColor = prefs.dynamicColor,
             mouseDpi = mouseDpi,
             mouseAcceleration = mouseAccel,
             surfaceProfile = prefs.surfaceProfile,
@@ -720,6 +758,14 @@ private fun PolygamouseRoot(app: PolygamouseApp) {
             hapticIntensity = prefs.hapticIntensity,
             gestureConfig = prefs.gestureConfig,
             onDismiss = { showSettingsSheet = false },
+            onThemeModeChange = { mode ->
+                app.hapticEngine.playClickDown()
+                scope.launch { app.preferencesRepo.setThemeMode(mode) }
+            },
+            onDynamicColorChange = { enabled ->
+                app.hapticEngine.playClickDown()
+                scope.launch { app.preferencesRepo.setDynamicColor(enabled) }
+            },
             onMouseDpiChange = { dpi ->
                 scope.launch { app.preferencesRepo.setDeviceMouseDpi(activeDevice?.address, dpi) }
             },
@@ -766,6 +812,7 @@ private fun PolygamouseRoot(app: PolygamouseApp) {
     }
 }
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun TopUtilityStrip(
     connectedDevices: List<HostDevice>,
@@ -806,8 +853,14 @@ private fun TopUtilityStrip(
     var isDragging by remember { mutableStateOf(false) }
     var previewIndex by remember { mutableIntStateOf(activeIndex) }
     var slideDirection by remember { mutableIntStateOf(1) }
-    var accumDragPx by remember { mutableFloatStateOf(0f) }
+    var rawDragOffsetPx by remember { mutableFloatStateOf(0f) }
+    var settleJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
     val dragOffsetX = remember { Animatable(0f) }
+    val currentHosts by rememberUpdatedState(connectedDevices)
+    val currentActiveIndex by rememberUpdatedState(activeIndex)
+    val currentEffectiveTarget by rememberUpdatedState(effectiveTargetAddress)
+    val currentOnHapticStep by rememberUpdatedState(onHapticStep)
+    val currentOnSwitchDevice by rememberUpdatedState(onSwitchDevice)
 
     LaunchedEffect(activeIndex, isDragging) {
         if (!isDragging) {
@@ -825,7 +878,7 @@ private fun TopUtilityStrip(
     val displayedOs = displayedDevice?.activeOs ?: fallbackOs
 
     // Compact while the finger is down & dragging; expand with spring physics on lift (commit!)
-    val pillScale by animateFloatAsState(
+    val pillScaleState = animateFloatAsState(
         targetValue = if (isDragging && swipeEnabled) 0.93f else 1f,
         animationSpec = spring(
             dampingRatio = Spring.DampingRatioMediumBouncy,
@@ -833,7 +886,7 @@ private fun TopUtilityStrip(
         ),
         label = "pillScale"
     )
-    val pillBg by animateColorAsState(
+    val pillBgState = animateColorAsState(
         targetValue = when {
             isDragging && swipeEnabled -> MaterialTheme.colorScheme.secondaryContainer
             isConnecting -> MaterialTheme.colorScheme.secondaryContainer
@@ -841,14 +894,6 @@ private fun TopUtilityStrip(
             else -> MaterialTheme.colorScheme.surfaceContainerHigh
         },
         label = "pillBg"
-    )
-    val pillHorizontalPadding by animateDpAsState(
-        targetValue = if (isDragging && swipeEnabled) 12.dp else 14.dp,
-        animationSpec = spring(
-            dampingRatio = Spring.DampingRatioNoBouncy,
-            stiffness = Spring.StiffnessMedium
-        ),
-        label = "pillPad"
     )
 
     Row(
@@ -883,37 +928,45 @@ private fun TopUtilityStrip(
                         )
                     }
                 }
-                .pointerInput(swipeEnabled, connectedDevices, activeIndex, effectiveTargetAddress) {
+                .pointerInput(swipeEnabled) {
                     if (!swipeEnabled) return@pointerInput
+                    var accumDragPx = 0f
                     detectHorizontalDragGestures(
                         onDragStart = {
+                            settleJob?.cancel()
                             isDragging = true
-                            previewIndex = activeIndex
+                            previewIndex = currentActiveIndex
                             accumDragPx = 0f
+                            rawDragOffsetPx = 0f
                         },
                         onHorizontalDrag = { change, dragAmount ->
                             change.consume()
                             accumDragPx += dragAmount
+                            val hosts = currentHosts
                             // Step through recent hosts while finger stays down; NO connect yet!
                             if (accumDragPx <= -stepThresholdPx) {
                                 accumDragPx += stepThresholdPx
                                 slideDirection = 1
-                                previewIndex = cycleDeviceIndex(previewIndex, connectedDevices.size, 1)
-                                onHapticStep()
+                                previewIndex = cycleDeviceIndex(previewIndex, hosts.size, 1)
+                                currentOnHapticStep()
                             } else if (accumDragPx >= stepThresholdPx) {
                                 accumDragPx -= stepThresholdPx
                                 slideDirection = -1
-                                previewIndex = cycleDeviceIndex(previewIndex, connectedDevices.size, -1)
-                                onHapticStep()
+                                previewIndex = cycleDeviceIndex(previewIndex, hosts.size, -1)
+                                currentOnHapticStep()
                             }
-                            val rubberBand = (accumDragPx * 0.24f).coerceIn(-16f, 16f)
-                            scope.launch { dragOffsetX.snapTo(rubberBand) }
+                            // Zero-allocation direct state update read strictly in graphicsLayer
+                            rawDragOffsetPx = (accumDragPx * 0.24f).coerceIn(-16f, 16f)
                         },
                         onDragEnd = {
-                            val target = connectedDevices.getOrNull(previewIndex)
-                            isDragging = false
+                            val target = currentHosts.getOrNull(previewIndex)
+                            val releaseOffset = rawDragOffsetPx
                             accumDragPx = 0f
-                            scope.launch {
+                            settleJob?.cancel()
+                            settleJob = scope.launch {
+                                dragOffsetX.snapTo(releaseOffset)
+                                isDragging = false
+                                rawDragOffsetPx = 0f
                                 dragOffsetX.animateTo(
                                     targetValue = 0f,
                                     animationSpec = spring(
@@ -923,16 +976,20 @@ private fun TopUtilityStrip(
                                 )
                             }
                             // Immediately lock pill UI onto target & begin serialized handoff
-                            if (target != null && target.address != effectiveTargetAddress) {
+                            if (target != null && target.address != currentEffectiveTarget) {
                                 optimisticTargetAddress = target.address
-                                onSwitchDevice(target)
+                                currentOnSwitchDevice(target)
                             }
                         },
                         onDragCancel = {
-                            isDragging = false
+                            val releaseOffset = rawDragOffsetPx
                             accumDragPx = 0f
-                            previewIndex = activeIndex
-                            scope.launch {
+                            previewIndex = currentActiveIndex
+                            settleJob?.cancel()
+                            settleJob = scope.launch {
+                                dragOffsetX.snapTo(releaseOffset)
+                                isDragging = false
+                                rawDragOffsetPx = 0f
                                 dragOffsetX.animateTo(
                                     targetValue = 0f,
                                     animationSpec = spring(stiffness = Spring.StiffnessMedium)
@@ -943,92 +1000,180 @@ private fun TopUtilityStrip(
                 },
             verticalAlignment = Alignment.CenterVertically
         ) {
-            // Fixed-weight pill never jumps horizontally when switching short vs. long device names
-            Surface(
-                onClick = onDeviceClick,
-                shape = CircleShape,
-                color = pillBg,
-                border = BorderStroke(
-                    width = 1.dp,
-                    color = if (isConnected || (isDragging && canSwipe)) {
-                        MaterialTheme.colorScheme.primary.copy(alpha = if (isDragging) 0.85f else 0.6f)
-                    } else {
-                        MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
-                    }
-                ),
-                modifier = Modifier
-                    .weight(1f)
-                    .height(44.dp)
-                    .graphicsLayer {
-                        scaleX = pillScale
-                        scaleY = pillScale
-                        translationX = dragOffsetX.value
-                    }
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(horizontal = pillHorizontalPadding),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    if (isConnecting) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(16.dp),
-                            strokeWidth = 2.dp,
-                            color = MaterialTheme.colorScheme.primary
-                        )
-                    } else {
-                        val showingLiveHost = isConnected && displayedDevice?.address == activeTargetAddress
-                        Icon(
-                            imageVector = if (showingLiveHost) {
-                                Icons.Rounded.BluetoothConnected
-                            } else {
-                                Icons.Rounded.Bluetooth
-                            },
-                            contentDescription = null,
-                            tint = if (showingLiveHost) {
-                                MaterialTheme.colorScheme.primary
-                            } else {
-                                MaterialTheme.colorScheme.onSurfaceVariant
-                            },
-                            modifier = Modifier.size(18.dp)
-                        )
-                    }
-
-                    AnimatedContent(
-                        targetState = displayedName to displayedOs,
-                        transitionSpec = {
-                            (slideInHorizontally { width -> slideDirection * (width / 4) } + fadeIn()) togetherWith
-                                (slideOutHorizontally { width -> -slideDirection * (width / 4) } + fadeOut())
-                        },
-                        modifier = Modifier.weight(1f),
-                        label = "pillDeviceLabel"
-                    ) { label ->
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Text(
-                                text = truncateDeviceName(label.first),
-                                style = MaterialTheme.typography.labelLarge,
-                                fontWeight = FontWeight.SemiBold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f, fill = false)
+            // Fixed-weight morphing pill: draw-phase corner/color/border + layer-phase scale/translation
+            // avoids recomposing AnimatedContent & reallocating RoundedCornerShape on every animation frame.
+            val pillCornerState = animateDpAsState(
+                targetValue = when {
+                    isDragging && swipeEnabled -> 16.dp
+                    isConnecting -> 18.dp
+                    else -> 24.dp
+                },
+                animationSpec = MaterialTheme.motionScheme.fastSpatialSpec(),
+                label = "pillCorner"
+            )
+            val pillShape = remember(pillCornerState) {
+                object : Shape {
+                    override fun createOutline(
+                        size: Size,
+                        layoutDirection: LayoutDirection,
+                        density: Density
+                    ): Outline {
+                        val maxRadius = (minOf(size.width, size.height) * 0.5f).coerceAtLeast(0f)
+                        val r = with(density) { pillCornerState.value.toPx() }
+                            .coerceIn(0f, maxRadius)
+                        return Outline.Rounded(
+                            RoundRect(
+                                left = 0f,
+                                top = 0f,
+                                right = size.width,
+                                bottom = size.height,
+                                cornerRadius = CornerRadius(r, r)
                             )
-                            Spacer(Modifier.width(8.dp))
-                            Surface(
-                                shape = RoundedCornerShape(50),
-                                color = MaterialTheme.colorScheme.surfaceContainerHighest
+                        )
+                    }
+                }
+            }
+            val pillBorderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.85f)
+            val pillBorderWidthPx = with(density) { 1.5.dp.toPx() }
+            val pillBorderStroke = remember(pillBorderWidthPx) { Stroke(width = pillBorderWidthPx) }
+            val pillContentColor = when {
+                isDragging && swipeEnabled -> MaterialTheme.colorScheme.onSecondaryContainer
+                isConnecting -> MaterialTheme.colorScheme.onSecondaryContainer
+                isConnected -> MaterialTheme.colorScheme.onPrimaryContainer
+                else -> MaterialTheme.colorScheme.onSurface
+            }
+            val showingLiveHost = isConnected && displayedDevice?.address == activeTargetAddress
+            val badgeBg = when {
+                isConnected && !isConnecting && !(isDragging && swipeEnabled) ->
+                    MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.14f)
+                isConnecting || (isDragging && swipeEnabled) ->
+                    MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.12f)
+                else -> MaterialTheme.colorScheme.surfaceContainerHighest
+            }
+            val badgeFg = when {
+                isConnected && !isConnecting && !(isDragging && swipeEnabled) ->
+                    MaterialTheme.colorScheme.onPrimaryContainer
+                isConnecting || (isDragging && swipeEnabled) ->
+                    MaterialTheme.colorScheme.onSecondaryContainer
+                else -> MaterialTheme.colorScheme.onSurfaceVariant
+            }
+
+            CompositionLocalProvider(LocalContentColor provides pillContentColor) {
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(46.dp)
+                        .graphicsLayer {
+                            val s = pillScaleState.value
+                            scaleX = s
+                            scaleY = s
+                            translationX = if (isDragging) rawDragOffsetPx else dragOffsetX.value
+                            shape = pillShape
+                            clip = true
+                        }
+                        .drawBehind {
+                            drawRect(color = pillBgState.value)
+                            if (isDragging && swipeEnabled) {
+                                val borderW = size.width - pillBorderWidthPx
+                                val borderH = size.height - pillBorderWidthPx
+                                if (borderW > 0f && borderH > 0f) {
+                                    val maxRadius = (minOf(size.width, size.height) * 0.5f).coerceAtLeast(0f)
+                                    val r = pillCornerState.value.toPx().coerceIn(0f, maxRadius)
+                                    val half = pillBorderWidthPx * 0.5f
+                                    drawRoundRect(
+                                        color = pillBorderColor,
+                                        topLeft = Offset(half, half),
+                                        size = Size(borderW, borderH),
+                                        cornerRadius = CornerRadius((r - half).coerceAtLeast(0f)),
+                                        style = pillBorderStroke
+                                    )
+                                }
+                            }
+                        }
+                        .clickable(role = Role.Button, onClick = onDeviceClick)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(horizontal = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        if (isConnecting) {
+                            LoadingIndicator(
+                                modifier = Modifier.size(22.dp),
+                                color = pillContentColor
+                            )
+                        } else {
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier.size(20.dp)
                             ) {
-                                Text(
-                                    text = label.second.label,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                Icon(
+                                    imageVector = if (showingLiveHost) {
+                                        Icons.Rounded.BluetoothConnected
+                                    } else {
+                                        Icons.Rounded.Bluetooth
+                                    },
+                                    contentDescription = null,
+                                    tint = pillContentColor,
+                                    modifier = Modifier.size(18.dp)
                                 )
+                            }
+                        }
+
+                        AnimatedContent(
+                            targetState = displayedName to displayedOs,
+                            transitionSpec = {
+                                (slideInHorizontally { width -> slideDirection * (width / 4) } + fadeIn()) togetherWith
+                                    (slideOutHorizontally { width -> -slideDirection * (width / 4) } + fadeOut())
+                            },
+                            modifier = Modifier.weight(1f),
+                            label = "pillDeviceLabel"
+                        ) { label ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    modifier = Modifier.weight(1f, fill = false)
+                                ) {
+                                    if (showingLiveHost && !isConnecting) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(7.dp)
+                                                .background(
+                                                    color = MaterialTheme.colorScheme.tertiary,
+                                                    shape = CircleShape
+                                                )
+                                        )
+                                    }
+                                    Text(
+                                        text = truncateDeviceName(label.first),
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = pillContentColor,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                Spacer(Modifier.width(8.dp))
+                                Surface(
+                                    shape = RoundedCornerShape(50),
+                                    color = badgeBg
+                                ) {
+                                    Text(
+                                        text = label.second.label,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = badgeFg,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                    )
+                                }
                             }
                         }
                     }
@@ -1060,7 +1205,7 @@ private fun TopUtilityStrip(
                         ) {
                             connectedDevices.forEachIndexed { idx, host ->
                                 val selected = idx == safePreviewIndex
-                                val segmentWidth by animateDpAsState(
+                                val segmentWidthState = animateDpAsState(
                                     targetValue = if (selected) 24.dp else 10.dp,
                                     animationSpec = spring(
                                         dampingRatio = Spring.DampingRatioMediumBouncy,
@@ -1068,7 +1213,7 @@ private fun TopUtilityStrip(
                                     ),
                                     label = "expressiveSegmentWidth"
                                 )
-                                val segmentColor by animateColorAsState(
+                                val segmentColorState = animateColorAsState(
                                     targetValue = if (selected) {
                                         MaterialTheme.colorScheme.primary
                                     } else {
@@ -1076,21 +1221,37 @@ private fun TopUtilityStrip(
                                     },
                                     label = "expressiveSegmentColor"
                                 )
-                                val segmentRadius by animateDpAsState(
+                                val segmentRadiusState = animateDpAsState(
                                     targetValue = if (selected) 5.dp else 3.dp,
                                     animationSpec = spring(stiffness = Spring.StiffnessMedium),
                                     label = "expressiveSegmentRadius"
                                 )
+                                // Layout-phase width + draw-phase radius/color: zero recomposition per tick
                                 Box(
                                     modifier = Modifier
-                                        .size(width = segmentWidth, height = 9.dp)
+                                        .layout { measurable, constraints ->
+                                            val wPx = segmentWidthState.value.roundToPx()
+                                            val hPx = 9.dp.roundToPx()
+                                            val placeable = measurable.measure(
+                                                constraints.copy(
+                                                    minWidth = wPx,
+                                                    maxWidth = wPx,
+                                                    minHeight = hPx,
+                                                    maxHeight = hPx
+                                                )
+                                            )
+                                            layout(wPx, hPx) { placeable.placeRelative(0, 0) }
+                                        }
                                         .graphicsLayer {
                                             alpha = if (isSwitchLocked && !selected) 0.45f else 1f
                                         }
-                                        .background(
-                                            color = segmentColor,
-                                            shape = RoundedCornerShape(segmentRadius)
-                                        )
+                                        .drawBehind {
+                                            val r = segmentRadiusState.value.toPx()
+                                            drawRoundRect(
+                                                color = segmentColorState.value,
+                                                cornerRadius = CornerRadius(r, r)
+                                            )
+                                        }
                                         .clickable(enabled = !isSwitchLocked) {
                                             if (host.address != effectiveTargetAddress) {
                                                 slideDirection = if (idx > activeIndex) 1 else -1
@@ -1164,11 +1325,12 @@ private fun BottomModeDock(
         verticalAlignment = Alignment.CenterVertically
     ) {
         Surface(
-            color = MaterialTheme.colorScheme.surfaceContainer,
+            color = MaterialTheme.colorScheme.surfaceContainerHigh,
             shape = CircleShape,
+            tonalElevation = 3.dp,
             modifier = Modifier
                 .weight(1f)
-                .height(54.dp)
+                .height(56.dp)
         ) {
             Row(
                 modifier = Modifier
@@ -1214,7 +1376,7 @@ private fun BottomModeDock(
         FilledIconToggleButton(
             checked = imeOpen,
             onCheckedChange = { onToggleIme() },
-            modifier = Modifier.size(54.dp)
+            modifier = Modifier.size(56.dp)
         ) {
             Icon(
                 imageVector = Icons.Rounded.Keyboard,
@@ -1233,44 +1395,70 @@ private fun SideModeRail(
     onToggleIme: () -> Unit
 ) {
     Surface(
-        color = MaterialTheme.colorScheme.surfaceContainer,
-        shape = RoundedCornerShape(28.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        shape = RoundedCornerShape(30.dp),
+        tonalElevation = 3.dp,
         modifier = Modifier
-            .width(76.dp)
+            .width(80.dp)
             .fillMaxHeight()
     ) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(horizontal = 8.dp, vertical = 12.dp),
+                .padding(horizontal = 8.dp, vertical = 14.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             InputMode.entries.forEach { mode ->
                 val selected = selectedMode == mode
+                val pillColor by animateColorAsState(
+                    targetValue = if (selected) {
+                        MaterialTheme.colorScheme.primaryContainer
+                    } else {
+                        MaterialTheme.colorScheme.surfaceContainerHigh
+                    },
+                    label = "railPillColor"
+                )
+                val iconTint by animateColorAsState(
+                    targetValue = if (selected) {
+                        MaterialTheme.colorScheme.onPrimaryContainer
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+                    label = "railIconTint"
+                )
+                val pillCorner by animateDpAsState(
+                    targetValue = if (selected) 20.dp else 14.dp,
+                    animationSpec = MaterialTheme.motionScheme.fastSpatialSpec(),
+                    label = "railPillCorner"
+                )
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                    verticalArrangement = Arrangement.spacedBy(5.dp),
+                    modifier = Modifier.clickable { onSelectMode(mode) }
                 ) {
-                    FilledIconToggleButton(
-                        checked = selected,
-                        onCheckedChange = { onSelectMode(mode) },
-                        modifier = Modifier.size(width = 56.dp, height = 40.dp)
+                    Surface(
+                        color = pillColor,
+                        shape = RoundedCornerShape(pillCorner),
+                        modifier = Modifier.size(width = 60.dp, height = 42.dp)
                     ) {
-                        Icon(
-                            imageVector = when (mode) {
-                                InputMode.MOUSE -> Icons.Rounded.Mouse
-                                InputMode.TRACKPAD -> Icons.Rounded.TouchApp
-                                InputMode.COMBO -> Icons.Rounded.KeyboardAlt
-                            },
-                            contentDescription = mode.label,
-                            modifier = Modifier.size(20.dp)
-                        )
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = when (mode) {
+                                    InputMode.MOUSE -> Icons.Rounded.Mouse
+                                    InputMode.TRACKPAD -> Icons.Rounded.TouchApp
+                                    InputMode.COMBO -> Icons.Rounded.KeyboardAlt
+                                },
+                                contentDescription = mode.label,
+                                tint = iconTint,
+                                modifier = Modifier.size(21.dp)
+                            )
+                        }
                     }
                     Text(
                         text = mode.label,
                         style = MaterialTheme.typography.labelSmall,
-                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
                         color = if (selected) {
                             MaterialTheme.colorScheme.primary
                         } else {
@@ -1291,7 +1479,7 @@ private fun SideModeRail(
                 FilledIconToggleButton(
                     checked = imeOpen,
                     onCheckedChange = { onToggleIme() },
-                    modifier = Modifier.size(48.dp)
+                    modifier = Modifier.size(50.dp)
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Keyboard,
@@ -1302,6 +1490,7 @@ private fun SideModeRail(
                 Text(
                     text = "IME",
                     style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.Medium,
                     color = if (imeOpen) {
                         MaterialTheme.colorScheme.primary
                     } else {

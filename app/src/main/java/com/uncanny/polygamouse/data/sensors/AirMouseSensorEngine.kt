@@ -1353,83 +1353,535 @@ class SurfaceMouseProcessor {
 /**
  * Pure Kotlin drift-suppressed **Air Mouse (Gyroscope)** processor for mid-air pointing.
  */
+/**
+ * Zero-allocation speed-adaptive One Euro Filter (1€ Filter, Casiez et al. 2012), matching
+ * the stabilization pattern used in XR raycasters (e.g. Meta Quest Interaction SDK).
+ * Low cutoff when slow/still crushes 4–12 Hz hand tremor; high cutoff on fast flicks keeps latency crisp.
+ */
+private class OneEuroFilter {
+    private var hasPrev = false
+    private var xPrev = 0f
+    private var dxPrev = 0f
+
+    fun filter(
+        x: Float,
+        dtSec: Float,
+        minCutoffHz: Float,
+        beta: Float,
+        dCutoffHz: Float = 1.0f
+    ): Float {
+        if (!hasPrev) {
+            hasPrev = true
+            xPrev = x
+            dxPrev = 0f
+            return x
+        }
+        val dt = dtSec.coerceIn(0.001f, 0.05f)
+        val dx = (x - xPrev) / dt
+        val aD = smoothingFactor(dt, dCutoffHz)
+        val edx = aD * dx + (1f - aD) * dxPrev
+        dxPrev = edx
+
+        val cutoff = (minCutoffHz + beta * abs(edx)).coerceIn(0.4f, 60f)
+        val aX = smoothingFactor(dt, cutoff)
+        val filtered = aX * x + (1f - aX) * xPrev
+        xPrev = filtered
+        return filtered
+    }
+
+    /**
+     * Resets the filter state anchored at rest (0 rad/s) so the first sample after stopping
+     * is smoothed instead of passing through raw and bypassing the fast-intent gate.
+     */
+    fun resetToRest() {
+        hasPrev = true
+        xPrev = 0f
+        dxPrev = 0f
+    }
+
+    private fun smoothingFactor(dt: Float, cutoffHz: Float): Float {
+        val tau = 1f / (2f * PI.toFloat() * cutoffHz)
+        return 1f / (1f + tau / dt)
+    }
+}
+
+/**
+ * Pure Kotlin VR-grade, drift-proof **Air Mouse (Gyroscope)** processor for mid-air pointing.
+ *
+ * Combines 7 tightly integrated stabilization stages (zero allocations on the hot path):
+ *  1. **Stillness-gated initial calibration** — rejects active hand motion so moving velocities
+ *     are never baked into gyro bias; times out safely to the calibrated hardware baseline (0).
+ *  2. **Two-tier, time-bounded, translation-invariant self-healing ZRO bias tracker** — evaluates
+ *     a sample-rate-independent 160 ms raw gyro window:
+ *       - Tier 1 handles mid-air tremor pauses (canceling 8–12 Hz oscillation symmetrically).
+ *       - Tier 2 catches constant residual hardware bias in `[0.065, 0.135] rad/s` whenever
+ *         RMS noise is ultra-low and gravity is stable (closes the post-timeout drift dead-zone).
+ *  3. **Magnitude-gated world-up yaw projection** — rejects high-accel linear hand shakes so
+ *     flat, angled, and upright grips stay roll-isolated without bending the gravity vector.
+ *  4. **One Euro Filter (1€) with rest-anchored reset** — crushes 4–12 Hz hand tremor while
+ *     staying crisp on flicks and never letting a single post-stop spike bypass filtering.
+ *  5. **Radial dual-threshold hysteresis gate (Schmitt trigger)** with fast-intent bypass.
+ *  6. **Post-flick elastic recoil guard** — swallows minor opposite-direction wrist bounce on
+ *     abrupt stops without adding lag to deliberate reversals (`> 0.30 rad/s`).
+ *  7. **Click-jolt suppression** — brief 75 ms stabilization window on screen button taps.
+ */
 class AirMouseMotionProcessor {
     @Volatile var dpi: Int = 1200
     @Volatile var accelerationEnabled: Boolean = true
     @Volatile var active: Boolean = false
+    @Volatile var smoothing: Float = DEFAULT_SMOOTHING
 
     private var biasX: Float = 0f
     private var biasY: Float = 0f
     private var biasZ: Float = 0f
-    private var calibrationSamples: Int = 0
+
+    // Stillness-gated calibration accumulators
     private var isCalibrating: Boolean = false
+    private var calStartNs: Long = 0L
+    private var calSamples: Int = 0
+    private var calSumX: Float = 0f
+    private var calSumY: Float = 0f
+    private var calSumZ: Float = 0f
+    private var hasPrevCalSample: Boolean = false
+    private var prevCalGx: Float = 0f
+    private var prevCalGy: Float = 0f
+    private var prevCalGz: Float = 0f
+
+    // Time-bounded sliding RAW gyro ring buffer (sample-rate independent across 50–250 Hz)
+    private val rawBufTs = LongArray(RAW_WINDOW_SIZE)
+    private val rawBufX = FloatArray(RAW_WINDOW_SIZE)
+    private val rawBufY = FloatArray(RAW_WINDOW_SIZE)
+    private val rawBufZ = FloatArray(RAW_WINDOW_SIZE)
+    private var rawBufHead: Int = 0
+    private var rawBufCount: Int = 0
+    private var stillWindowDurationNs: Long = 0L
+    private var ultraStillDurationNs: Long = 0L
+    private var hasUltraStillGravAnchor: Boolean = false
+    private var ultraAnchorGx: Float = 0f
+    private var ultraAnchorGy: Float = 0f
+    private var ultraAnchorGz: Float = 1f
+
+    // Magnitude-gated low-pass filtered gravity estimate for tilt-invariant world-up yaw projection
+    private var hasGravity: Boolean = false
+    private var gravX: Float = 0f
+    private var gravY: Float = 0f
+    private var gravZ: Float = 9.81f
+
+    // Speed-adaptive One Euro Filters on projected (yaw, pitch) angular velocity
+    private val yawFilter = OneEuroFilter()
+    private val pitchFilter = OneEuroFilter()
+
+    // Dual-threshold hysteresis motion gate (IDLE vs TRACKING)
+    private var isMoving: Boolean = false
+    private var enterHoldNs: Long = 0L
+    private var exitHoldNs: Long = 0L
+
+    // Post-flick elastic wrist recoil guard
+    private var peakFlickSpeed: Float = 0f
+    private var lastMoveDirX: Float = 0f
+    private var lastMoveDirY: Float = 0f
+    private var recoilGuardUntilNs: Long = 0L
+
+    // Button-tap jolt suppression
+    private var suppressUntilNs: Long = 0L
 
     private var lastGyroTimestampNs: Long = 0L
-    private var stationaryFrames: Int = 0
 
     fun requestRecalibrate() {
         biasX = 0f
         biasY = 0f
         biasZ = 0f
-        calibrationSamples = 0
-        stationaryFrames = 0
         isCalibrating = true
+        calStartNs = 0L
+        calSamples = 0
+        calSumX = 0f
+        calSumY = 0f
+        calSumZ = 0f
+        hasPrevCalSample = false
+        clearRawWindow()
+        resetMotionState()
     }
 
     fun reset() {
         lastGyroTimestampNs = 0L
-        stationaryFrames = 0
+        suppressUntilNs = 0L
+        clearRawWindow()
+        resetMotionState()
+    }
+
+    /**
+     * Suppresses brief physical tap jolts on the gyroscope when pressing/releasing screen buttons
+     * so clicks stay locked onto small targets (modeled on XR pinch-click stabilization).
+     */
+    fun notifyButtonInteraction(timestampNs: Long = lastGyroTimestampNs) {
+        if (timestampNs > 0L) {
+            suppressUntilNs = maxOf(suppressUntilNs, timestampNs + CLICK_SUPPRESS_NS)
+        }
+    }
+
+    private fun resetMotionState() {
+        isMoving = false
+        enterHoldNs = 0L
+        exitHoldNs = 0L
+        peakFlickSpeed = 0f
+        lastMoveDirX = 0f
+        lastMoveDirY = 0f
+        recoilGuardUntilNs = 0L
+        yawFilter.resetToRest()
+        pitchFilter.resetToRest()
+    }
+
+    private fun clearRawWindow() {
+        rawBufHead = 0
+        rawBufCount = 0
+        stillWindowDurationNs = 0L
+        ultraStillDurationNs = 0L
+        hasUltraStillGravAnchor = false
+    }
+
+    /**
+     * Feeds a gravity or raw-accelerometer sample so yaw projection stays aligned with world-up
+     * across flat, angled, and upright TV-remote grips. Uses magnitude confidence gating around
+     * 1g so fast linear hand waves cannot bend the estimated gravity vector. Zero allocations.
+     */
+    fun updateGravity(gx: Float, gy: Float, gz: Float) {
+        val norm = sqrt(gx * gx + gy * gy + gz * gz)
+        if (!hasGravity) {
+            if (norm in 6.5f..13.5f) {
+                gravX = gx
+                gravY = gy
+                gravZ = gz
+                hasGravity = true
+            }
+            return
+        }
+        val magErr = abs(norm - NOMINAL_GRAVITY_MS2)
+        if (magErr >= GRAVITY_MAX_ERR_MS2) return
+        val confidence = 1f - (magErr / GRAVITY_MAX_ERR_MS2)
+        val alpha = GRAVITY_LPF_ALPHA * confidence
+        gravX += alpha * (gx - gravX)
+        gravY += alpha * (gy - gravY)
+        gravZ += alpha * (gz - gravZ)
     }
 
     fun processGyro(gx: Float, gy: Float, gz: Float, timestampNs: Long): Pair<Float, Float>? {
         if (isCalibrating) {
-            biasX += gx
-            biasY += gy
-            biasZ += gz
-            calibrationSamples++
-            if (calibrationSamples >= CALIBRATION_SAMPLE_COUNT) {
-                biasX /= calibrationSamples
-                biasY /= calibrationSamples
-                biasZ /= calibrationSamples
-                isCalibrating = false
-            }
+            if (calStartNs == 0L) calStartNs = timestampNs
             lastGyroTimestampNs = timestampNs
+
+            val maxAxis = maxOf(abs(gx), abs(gy), abs(gz))
+            val jitterOk = !hasPrevCalSample || (
+                abs(gx - prevCalGx) <= CAL_MAX_DELTA_RAD_S &&
+                    abs(gy - prevCalGy) <= CAL_MAX_DELTA_RAD_S &&
+                    abs(gz - prevCalGz) <= CAL_MAX_DELTA_RAD_S
+                )
+            prevCalGx = gx
+            prevCalGy = gy
+            prevCalGz = gz
+            hasPrevCalSample = true
+
+            if (maxAxis <= MAX_PLAUSIBLE_BIAS_RAD_S && jitterOk) {
+                calSumX += gx
+                calSumY += gy
+                calSumZ += gz
+                calSamples++
+                if (calSamples >= CALIBRATION_SAMPLE_COUNT) {
+                    biasX = (calSumX / calSamples).coerceIn(-MAX_PLAUSIBLE_BIAS_RAD_S, MAX_PLAUSIBLE_BIAS_RAD_S)
+                    biasY = (calSumY / calSamples).coerceIn(-MAX_PLAUSIBLE_BIAS_RAD_S, MAX_PLAUSIBLE_BIAS_RAD_S)
+                    biasZ = (calSumZ / calSamples).coerceIn(-MAX_PLAUSIBLE_BIAS_RAD_S, MAX_PLAUSIBLE_BIAS_RAD_S)
+                    isCalibrating = false
+                }
+            } else {
+                // Reject moving/shaking samples so waving velocity can NEVER poison bias
+                calSumX = 0f
+                calSumY = 0f
+                calSumZ = 0f
+                calSamples = 0
+                if (timestampNs - calStartNs >= CALIBRATION_TIMEOUT_NS) {
+                    // Fall back safely to Android's factory-calibrated baseline; online ZRO will refine
+                    biasX = 0f
+                    biasY = 0f
+                    biasZ = 0f
+                    isCalibrating = false
+                }
+            }
             return null
         }
 
         val prev = lastGyroTimestampNs
         lastGyroTimestampNs = timestampNs
-        if (prev == 0L) return null
-        val dtSec = ((timestampNs - prev) / 1_000_000_000f).coerceIn(0.001f, 0.05f)
+        if (prev == 0L || timestampNs <= prev) return null
+
+        val rawGapNs = timestampNs - prev
+        if (rawGapNs > MAX_SAMPLE_GAP_NS) {
+            // Reset filters/timers after sensor pause so the first resumed sample cannot jump
+            clearRawWindow()
+            resetMotionState()
+            return null
+        }
+
+        // Ignore brief screen-tap jolt window without corrupting stillness stats
+        if (timestampNs < suppressUntilNs) {
+            return null
+        }
+
+        val dtNs = rawGapNs.coerceIn(1_000_000L, 50_000_000L)
+        val dtSec = dtNs / 1_000_000_000f
+
+        // Stage 2: Push raw sample into 32-slot ring buffer; evaluate newest ~160ms window
+        rawBufTs[rawBufHead] = timestampNs
+        rawBufX[rawBufHead] = gx
+        rawBufY[rawBufHead] = gy
+        rawBufZ[rawBufHead] = gz
+        rawBufHead = (rawBufHead + 1) % RAW_WINDOW_SIZE
+        if (rawBufCount < RAW_WINDOW_SIZE) rawBufCount++
+
+        var isRawHandStill = false
+        var winCount = 0
+        var sumX = 0f
+        var sumY = 0f
+        var sumZ = 0f
+        for (k in 0 until rawBufCount) {
+            val idx = (rawBufHead - 1 - k + RAW_WINDOW_SIZE) % RAW_WINDOW_SIZE
+            if (timestampNs - rawBufTs[idx] > RAW_WINDOW_DURATION_NS && winCount >= MIN_WINDOW_SAMPLES) {
+                break
+            }
+            sumX += rawBufX[idx]
+            sumY += rawBufY[idx]
+            sumZ += rawBufZ[idx]
+            winCount++
+        }
+
+        if (winCount >= MIN_WINDOW_SAMPLES) {
+            val invN = 1f / winCount
+            val meanX = sumX * invN
+            val meanY = sumY * invN
+            val meanZ = sumZ * invN
+
+            var varSum = 0f
+            for (k in 0 until winCount) {
+                val idx = (rawBufHead - 1 - k + RAW_WINDOW_SIZE) % RAW_WINDOW_SIZE
+                val dx = rawBufX[idx] - meanX
+                val dy = rawBufY[idx] - meanY
+                val dz = rawBufZ[idx] - meanZ
+                varSum += dx * dx + dy * dy + dz * dz
+            }
+            val rmsDev = sqrt(varSum * invN)
+            val maxAbsMean = maxOf(abs(meanX), abs(meanY), abs(meanZ))
+            val corrMeanX = meanX - biasX
+            val corrMeanY = meanY - biasY
+            val corrMeanZ = meanZ - biasZ
+            val corrMeanMag = sqrt(corrMeanX * corrMeanX + corrMeanY * corrMeanY + corrMeanZ * corrMeanZ)
+
+            // Tier 1: Mid-air tremor pause (mean cancels 8–12 Hz oscillation symmetrically)
+            val tier1Still = rmsDev <= BIAS_TRACK_MAX_RMS_RAD_S &&
+                (maxAbsMean <= BIAS_TRACK_MAX_RAD_S || corrMeanMag < EXIT_DEADZONE_RAD_S)
+
+            // Tier 2: Ultra-low-variance constant residual hardware bias in [0.065, 0.135] rad/s
+            // (guarded by gravity stability so slow intentional pitch/tilt pans are never eaten)
+            var gravityStable = true
+            if (hasGravity) {
+                val gNorm = sqrt(gravX * gravX + gravY * gravY + gravZ * gravZ)
+                if (gNorm > 1e-3f) {
+                    val ngx = gravX / gNorm
+                    val ngy = gravY / gNorm
+                    val ngz = gravZ / gNorm
+                    if (hasUltraStillGravAnchor) {
+                        val dgx = ngx - ultraAnchorGx
+                        val dgy = ngy - ultraAnchorGy
+                        val dgz = ngz - ultraAnchorGz
+                        gravityStable = sqrt(dgx * dgx + dgy * dgy + dgz * dgz) <= ULTRA_STILL_MAX_GRAV_DELTA
+                    } else {
+                        ultraAnchorGx = ngx
+                        ultraAnchorGy = ngy
+                        ultraAnchorGz = ngz
+                        hasUltraStillGravAnchor = true
+                    }
+                }
+            }
+
+            val tier2Candidate = rmsDev <= ULTRA_STILL_MAX_RMS_RAD_S &&
+                maxAbsMean <= ULTRA_STILL_MAX_BIAS_RAD_S &&
+                gravityStable
+
+            if (tier2Candidate) {
+                ultraStillDurationNs += dtNs
+            } else {
+                ultraStillDurationNs = 0L
+                hasUltraStillGravAnchor = false
+            }
+
+            val tier2Still = ultraStillDurationNs >= ULTRA_STILL_HOLD_NS
+
+            if (tier1Still) {
+                stillWindowDurationNs += dtNs
+            } else {
+                stillWindowDurationNs = 0L
+            }
+
+            if (stillWindowDurationNs >= STILL_BIAS_HOLD_NS || tier2Still) {
+                isRawHandStill = true
+                // Self-heal faster when bias error is noticeably shifted; gently track thermal drift otherwise
+                val biasErr = maxOf(abs(meanX - biasX), abs(meanY - biasY), abs(meanZ - biasZ))
+                val tau = if (biasErr > FAST_HEAL_ERR_RAD_S) FAST_HEAL_TAU_SEC else SLOW_BIAS_TAU_SEC
+                val alpha = 1f - exp(-dtSec / tau)
+                biasX = (biasX + alpha * (meanX - biasX)).coerceIn(-MAX_PLAUSIBLE_BIAS_RAD_S, MAX_PLAUSIBLE_BIAS_RAD_S)
+                biasY = (biasY + alpha * (meanY - biasY)).coerceIn(-MAX_PLAUSIBLE_BIAS_RAD_S, MAX_PLAUSIBLE_BIAS_RAD_S)
+                biasZ = (biasZ + alpha * (meanZ - biasZ)).coerceIn(-MAX_PLAUSIBLE_BIAS_RAD_S, MAX_PLAUSIBLE_BIAS_RAD_S)
+            }
+        }
 
         val cgx = gx - biasX
         val cgy = gy - biasY
         val cgz = gz - biasZ
 
-        val mag = hypot(cgx, cgz)
-        if (mag < GYRO_DEADZONE_RAD_S) {
-            stationaryFrames++
-            if (stationaryFrames > 10) {
-                biasX = biasX * 0.992f + gx * 0.008f
-                biasY = biasY * 0.992f + gy * 0.008f
-                biasZ = biasZ * 0.992f + gz * 0.008f
+        // Stage 3: Tilt-invariant world-up yaw projection (with fallback when gravity isn't supplied)
+        val rawYaw: Float
+        val rawPitch: Float
+        if (hasGravity) {
+            val yzNorm = hypot(gravY, gravZ)
+            if (yzNorm >= MIN_GRAVITY_YZ_NORM) {
+                val invYz = 1f / yzNorm
+                rawYaw = -(cgy * gravY * invYz + cgz * gravZ * invYz)
+            } else {
+                // Phone held sideways in portrait-roll edge zone: fall back smoothly to blended axes
+                rawYaw = -(cgz + cgy * 0.35f)
+            }
+            rawPitch = -cgx
+        } else {
+            rawYaw = -(cgz + cgy * 0.35f)
+            rawPitch = -cgx
+        }
+
+        if (!active) {
+            resetMotionState()
+            return null
+        }
+
+        val rawSpeed = hypot(rawYaw, rawPitch)
+
+        // When raw window confirms the hand is held still mid-air, lock cursor at zero immediately
+        if (isRawHandStill && (rawSpeed < ENTER_DEADZONE_RAD_S || ultraStillDurationNs >= ULTRA_STILL_HOLD_NS)) {
+            if (isMoving || enterHoldNs > 0L) {
+                resetMotionState()
             }
             return null
         }
-        stationaryFrames = 0
 
-        if (!active) return null
+        // Stage 6 (pre-check): Post-flick elastic wrist recoil guard.
+        // Only swallows opposite-direction recoil after a fast flick (never freezes deceleration at rest).
+        if (peakFlickSpeed >= FLICK_RECOIL_PEAK_RAD_S && rawSpeed > EXIT_DEADZONE_RAD_S) {
+            val dirDot = (rawYaw * lastMoveDirX + rawPitch * lastMoveDirY) / rawSpeed
+            if (dirDot < -0.25f) {
+                if (rawSpeed <= RECOIL_SUPPRESS_RAD_S) {
+                    val savedPeak = peakFlickSpeed
+                    val savedDirX = lastMoveDirX
+                    val savedDirY = lastMoveDirY
+                    val deadline = if (recoilGuardUntilNs > 0L) recoilGuardUntilNs else timestampNs + RECOIL_GUARD_NS
+                    if (timestampNs <= deadline) {
+                        resetMotionState()
+                        peakFlickSpeed = savedPeak
+                        lastMoveDirX = savedDirX
+                        lastMoveDirY = savedDirY
+                        recoilGuardUntilNs = deadline
+                        return null
+                    }
+                    // Recoil window expired while opposite motion persists: treat as intentional reversal
+                    peakFlickSpeed = 0f
+                    recoilGuardUntilNs = 0L
+                } else {
+                    // Strong deliberate reversal clears guard immediately
+                    peakFlickSpeed = 0f
+                    recoilGuardUntilNs = 0L
+                }
+            }
+        } else if (recoilGuardUntilNs > 0L && timestampNs > recoilGuardUntilNs) {
+            recoilGuardUntilNs = 0L
+        }
 
-        val rawYaw = -(cgz + cgy * 0.35f)
-        val rawPitch = -cgx
+        // Stage 4: Speed-adaptive One Euro Filter (1€) crushes hand tremor while staying crisp on flicks
+        val minCutoff = (2.6f - smoothing.coerceIn(0f, 1f) * 2.1f).coerceIn(0.65f, 2.8f)
+        val filtYaw = yawFilter.filter(rawYaw, dtSec, minCutoffHz = minCutoff, beta = ONE_EURO_BETA)
+        val filtPitch = pitchFilter.filter(rawPitch, dtSec, minCutoffHz = minCutoff, beta = ONE_EURO_BETA)
+        val filtSpeed = hypot(filtYaw, filtPitch)
+
+        // Stage 5: Radial dual-threshold hysteresis gate (Schmitt trigger)
+        if (!isMoving) {
+            if (filtSpeed >= FAST_INTENT_RAD_S) {
+                // Fast deliberate flick: zero extra confirmation delay
+                isMoving = true
+                enterHoldNs = 0L
+                exitHoldNs = 0L
+            } else if (filtSpeed >= ENTER_DEADZONE_RAD_S) {
+                enterHoldNs += dtNs
+                if (enterHoldNs >= ENTER_CONFIRM_NS) {
+                    isMoving = true
+                    enterHoldNs = 0L
+                    exitHoldNs = 0L
+                } else {
+                    return null
+                }
+            } else {
+                enterHoldNs = 0L
+                return null
+            }
+        } else {
+            // Braking assist: exit cleanly when EITHER filtered speed or raw speed stays below exit deadzone
+            if (filtSpeed < EXIT_DEADZONE_RAD_S || rawSpeed < EXIT_DEADZONE_RAD_S) {
+                exitHoldNs += dtNs
+                if (exitHoldNs >= EXIT_HOLD_NS) {
+                    val savedPeak = peakFlickSpeed
+                    val savedDirX = lastMoveDirX
+                    val savedDirY = lastMoveDirY
+                    val savedRecoilUntil = if (recoilGuardUntilNs > timestampNs) {
+                        recoilGuardUntilNs
+                    } else if (savedPeak >= FLICK_RECOIL_PEAK_RAD_S) {
+                        timestampNs + RECOIL_GUARD_NS
+                    } else {
+                        0L
+                    }
+                    resetMotionState()
+                    if (savedRecoilUntil > timestampNs) {
+                        peakFlickSpeed = savedPeak
+                        lastMoveDirX = savedDirX
+                        lastMoveDirY = savedDirY
+                        recoilGuardUntilNs = savedRecoilUntil
+                    }
+                    return null
+                }
+            } else {
+                exitHoldNs = 0L
+            }
+        }
+
+        // Stage 6: Radial rescaled soft-knee curve (eliminates deadzone step jump & square-axis snap)
+        val excess = (filtSpeed - EXIT_DEADZONE_RAD_S).coerceAtLeast(0f)
+        if (excess <= 0f || filtSpeed <= 1e-5f) return null
+
+        val softScale = excess / (excess + SOFT_KNEE_RAD_S)
+        val effMag = excess * softScale
+        val invR = 1f / filtSpeed
+        val dirX = filtYaw * invR
+        val dirY = filtPitch * invR
+
+        // Track recent peak flick speed & direction for elastic recoil suppression on stop
+        val peakDecay = exp(-dtSec / 0.18f)
+        peakFlickSpeed = maxOf(peakFlickSpeed * peakDecay, filtSpeed)
+        if (filtSpeed >= 0.25f) {
+            lastMoveDirX = dirX
+            lastMoveDirY = dirY
+        }
+
+        val effYaw = dirX * effMag
+        val effPitch = dirY * effMag
 
         val dpiScale = (dpi / 1200f) * BASE_GYRO_SENSITIVITY * dtSec
-        var dx = rawYaw * dpiScale
-        var dy = rawPitch * dpiScale
+        var dx = effYaw * dpiScale
+        var dy = effPitch * dpiScale
 
+        // Frame-rate-independent angular acceleration curve (computed from rad/s, not per-frame px)
         if (accelerationEnabled) {
-            val speed = hypot(dx, dy)
-            val gain = (0.75f + sqrt(speed) * 0.22f).coerceIn(0.75f, 2.2f)
+            val gain = (ACCEL_BASE_GAIN + sqrt(effMag) * ACCEL_SQRT_SLOPE).coerceIn(ACCEL_BASE_GAIN, ACCEL_MAX_GAIN)
             dx *= gain
             dy *= gain
         }
@@ -1440,10 +1892,62 @@ class AirMouseMotionProcessor {
     val calibrating: Boolean
         get() = isCalibrating
 
+    val moving: Boolean
+        get() = isMoving
+
+    val currentBiasX: Float get() = biasX
+    val currentBiasY: Float get() = biasY
+    val currentBiasZ: Float get() = biasZ
+
     companion object {
+        private const val DEFAULT_SMOOTHING = 0.55f
         private const val CALIBRATION_SAMPLE_COUNT = 28
-        private const val GYRO_DEADZONE_RAD_S = 0.028f
+        private const val CALIBRATION_TIMEOUT_NS = 1_000_000_000L
+        private const val CAL_MAX_DELTA_RAD_S = 0.06f
+        private const val MAX_PLAUSIBLE_BIAS_RAD_S = 0.14f
+        private const val MAX_SAMPLE_GAP_NS = 200_000_000L
+
+        // Time-bounded two-tier raw window bias tracking (covers 160ms across 50–250 Hz)
+        private const val RAW_WINDOW_SIZE = 32
+        private const val RAW_WINDOW_DURATION_NS = 160_000_000L
+        private const val MIN_WINDOW_SAMPLES = 8
+        private const val BIAS_TRACK_MAX_RMS_RAD_S = 0.058f
+        private const val BIAS_TRACK_MAX_RAD_S = 0.065f
+        private const val STILL_BIAS_HOLD_NS = 200_000_000L
+        private const val ULTRA_STILL_MAX_RMS_RAD_S = 0.018f
+        private const val ULTRA_STILL_MAX_BIAS_RAD_S = 0.135f
+        private const val ULTRA_STILL_MAX_GRAV_DELTA = 0.035f
+        private const val ULTRA_STILL_HOLD_NS = 450_000_000L
+        private const val FAST_HEAL_ERR_RAD_S = 0.025f
+        private const val FAST_HEAL_TAU_SEC = 0.25f
+        private const val SLOW_BIAS_TAU_SEC = 1.6f
+
+        // Magnitude-gated world-up gravity LPF
+        private const val NOMINAL_GRAVITY_MS2 = 9.81f
+        private const val GRAVITY_MAX_ERR_MS2 = 2.2f
+        private const val GRAVITY_LPF_ALPHA = 0.08f
+        private const val MIN_GRAVITY_YZ_NORM = 2.5f
+
+        // One Euro Filter + Dual-threshold radial hysteresis gate
+        private const val ONE_EURO_BETA = 2.0f
+        private const val ENTER_DEADZONE_RAD_S = 0.068f
+        private const val EXIT_DEADZONE_RAD_S = 0.032f
+        private const val FAST_INTENT_RAD_S = 0.28f
+        private const val ENTER_CONFIRM_NS = 24_000_000L
+        private const val EXIT_HOLD_NS = 40_000_000L
+        private const val SOFT_KNEE_RAD_S = 0.045f
+
+        // Post-flick elastic recoil & screen-tap jolt guards
+        private const val FLICK_RECOIL_PEAK_RAD_S = 0.80f
+        private const val RECOIL_SUPPRESS_RAD_S = 0.30f
+        private const val RECOIL_GUARD_NS = 90_000_000L
+        private const val CLICK_SUPPRESS_NS = 75_000_000L
+
+        // Output sensitivity & frame-rate-independent acceleration
         private const val BASE_GYRO_SENSITIVITY = 460f
+        private const val ACCEL_BASE_GAIN = 0.78f
+        private const val ACCEL_SQRT_SLOPE = 0.62f
+        private const val ACCEL_MAX_GAIN = 2.2f
     }
 }
 
@@ -1604,11 +2108,13 @@ class AirMouseSensorEngine(
         if (!engaged) {
             surfaceProcessor.resetVelocity()
             airProcessor.reset()
+            onStoppedOrLifted()
         }
     }
 
     fun notifyButtonInteraction() {
         surfaceProcessor.notifyButtonInteraction()
+        airProcessor.notifyButtonInteraction()
     }
 
     fun recalibrate() {
@@ -1630,11 +2136,16 @@ class AirMouseSensorEngine(
         surfaceProcessor.smoothing = smoothing
         airProcessor.dpi = dpi
         airProcessor.accelerationEnabled = acceleration
+        airProcessor.smoothing = smoothing
     }
 
     override fun onSensorChanged(event: SensorEvent) {
         when (event.sensor.type) {
             Sensor.TYPE_ACCELEROMETER -> {
+                if (_trackingMode.value == MouseTrackingMode.AIR) {
+                    airProcessor.updateGravity(event.values[0], event.values[1], event.values[2])
+                    return
+                }
                 if (useRaw6DofPath && _trackingMode.value == MouseTrackingMode.SURFACE) {
                     val ax = event.values[0]
                     val ay = event.values[1]
@@ -1668,7 +2179,9 @@ class AirMouseSensorEngine(
             }
 
             Sensor.TYPE_GRAVITY -> {
-                if (!useRaw6DofPath) {
+                if (_trackingMode.value == MouseTrackingMode.AIR) {
+                    airProcessor.updateGravity(event.values[0], event.values[1], event.values[2])
+                } else if (!useRaw6DofPath) {
                     surfaceProcessor.updateGravity(event.values[0], event.values[1], event.values[2])
                 }
             }
@@ -1699,10 +2212,13 @@ class AirMouseSensorEngine(
                 lastGyroZ = gz
 
                 if (_trackingMode.value == MouseTrackingMode.AIR) {
-                    surfaceProcessor.updateGyro(gx, gy, gz, ts)
+                    val wasMoving = airProcessor.moving
                     val delta = airProcessor.processGyro(gx, gy, gz, ts)
                     if (_isCalibrating.value && !airProcessor.calibrating) {
                         _isCalibrating.value = false
+                    }
+                    if (wasMoving && !airProcessor.moving) {
+                        onStoppedOrLifted()
                     }
                     if (delta != null) {
                         onDelta(delta.first, delta.second)

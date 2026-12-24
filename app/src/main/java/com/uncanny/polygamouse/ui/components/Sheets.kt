@@ -1,13 +1,16 @@
 package com.uncanny.polygamouse.ui.components
 
+import android.os.Build
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -23,6 +26,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -32,13 +36,18 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.BluetoothSearching
 import androidx.compose.material.icons.rounded.Bluetooth
 import androidx.compose.material.icons.rounded.BluetoothConnected
+import androidx.compose.material.icons.rounded.BrightnessAuto
 import androidx.compose.material.icons.rounded.CenterFocusStrong
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.DesktopMac
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Laptop
+import androidx.compose.material.icons.rounded.LightMode
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Smartphone
 import androidx.compose.material.icons.rounded.TabletMac
@@ -47,6 +56,7 @@ import androidx.compose.material.icons.rounded.Vibration
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.ButtonGroupDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
@@ -57,6 +67,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.LinearWavyProgressIndicator
+import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
@@ -64,8 +75,11 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.ToggleButton
+import androidx.compose.material3.ToggleButtonDefaults
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -78,6 +92,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.uncanny.polygamouse.domain.model.AppThemeMode
 import com.uncanny.polygamouse.domain.model.ConnectionState
 import com.uncanny.polygamouse.domain.model.DeviceCategory
 import com.uncanny.polygamouse.domain.model.HapticIntensity
@@ -354,16 +369,28 @@ private fun SavedDevicesPane(
                 }
             }
         } else {
+            var expandedAddress by remember { mutableStateOf<String?>(null) }
             LazyColumn(
                 modifier = Modifier
                     .fillMaxWidth()
                     .heightIn(max = 380.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+                verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
-                items(devices, key = { it.address }) { device ->
+                itemsIndexed(devices, key = { _, d -> d.address }) { index, device ->
                     val isActive = device.address == activeTargetAddress
                     val isStandby = !isActive && device.address in connectedAddresses
                     val isConnecting = device.address == connectingAddress
+                    val isExpanded = isActive || expandedAddress == device.address
+                    val isFirst = index == 0
+                    val isLast = index == devices.lastIndex
+                    val topCorner = if (isActive || isFirst) 24.dp else 10.dp
+                    val bottomCorner = if (isActive || isLast) 24.dp else 10.dp
+                    val cardShape = RoundedCornerShape(
+                        topStart = topCorner,
+                        topEnd = topCorner,
+                        bottomStart = bottomCorner,
+                        bottomEnd = bottomCorner
+                    )
                     val cardBg by animateColorAsState(
                         when {
                             isActive -> MaterialTheme.colorScheme.primaryContainer
@@ -372,21 +399,24 @@ private fun SavedDevicesPane(
                         },
                         label = "hostCardBg"
                     )
+                    val cardFg = when {
+                        isActive -> MaterialTheme.colorScheme.onPrimaryContainer
+                        isStandby || isConnecting -> MaterialTheme.colorScheme.onSecondaryContainer
+                        else -> MaterialTheme.colorScheme.onSurface
+                    }
+                    val cardSubFg = when {
+                        isActive -> MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.86f)
+                        isStandby || isConnecting -> MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.86f)
+                        else -> MaterialTheme.colorScheme.onSurfaceVariant
+                    }
 
                     Surface(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clickable(enabled = !isSwitching) { onSelectDevice(device) },
                         color = cardBg,
-                        shape = RoundedCornerShape(if (isActive) 26.dp else 20.dp),
-                        border = BorderStroke(
-                            width = if (isActive) 1.5.dp else 1.dp,
-                            color = if (isActive) {
-                                MaterialTheme.colorScheme.primary
-                            } else {
-                                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
-                            }
-                        )
+                        tonalElevation = if (isActive) 3.dp else 1.dp,
+                        shape = cardShape
                     ) {
                         Column(
                             modifier = Modifier.padding(14.dp),
@@ -399,28 +429,35 @@ private fun SavedDevicesPane(
                             ) {
                                 Surface(
                                     shape = CircleShape,
-                                    color = if (isActive) {
-                                        MaterialTheme.colorScheme.primary
-                                    } else {
-                                        MaterialTheme.colorScheme.surfaceContainerHighest
+                                    color = when {
+                                        isActive -> MaterialTheme.colorScheme.primary
+                                        isStandby || isConnecting -> MaterialTheme.colorScheme.secondary
+                                        else -> MaterialTheme.colorScheme.surfaceContainerHighest
                                     },
                                     modifier = Modifier.size(40.dp)
                                 ) {
                                     Box(contentAlignment = Alignment.Center) {
-                                        Icon(
-                                            imageVector = if (isActive) {
-                                                Icons.Rounded.BluetoothConnected
-                                            } else {
-                                                deviceCategoryIcon(device.category)
-                                            },
-                                            contentDescription = null,
-                                            tint = if (isActive) {
-                                                MaterialTheme.colorScheme.onPrimary
-                                            } else {
-                                                MaterialTheme.colorScheme.onSurfaceVariant
-                                            },
-                                            modifier = Modifier.size(20.dp)
-                                        )
+                                        if (isConnecting) {
+                                            LoadingIndicator(
+                                                modifier = Modifier.size(22.dp),
+                                                color = MaterialTheme.colorScheme.onSecondary
+                                            )
+                                        } else {
+                                            Icon(
+                                                imageVector = if (isActive) {
+                                                    Icons.Rounded.BluetoothConnected
+                                                } else {
+                                                    deviceCategoryIcon(device.category)
+                                                },
+                                                contentDescription = null,
+                                                tint = when {
+                                                    isActive -> MaterialTheme.colorScheme.onPrimary
+                                                    isStandby -> MaterialTheme.colorScheme.onSecondary
+                                                    else -> MaterialTheme.colorScheme.onSurfaceVariant
+                                                },
+                                                modifier = Modifier.size(20.dp)
+                                            )
+                                        }
                                     }
                                 }
 
@@ -429,6 +466,7 @@ private fun SavedDevicesPane(
                                         text = device.displayName,
                                         style = MaterialTheme.typography.titleSmall,
                                         fontWeight = FontWeight.SemiBold,
+                                        color = cardFg,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
@@ -443,14 +481,25 @@ private fun SavedDevicesPane(
                                             }
                                         },
                                         style = MaterialTheme.typography.bodySmall,
-                                        color = if (isActive) {
-                                            MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f)
-                                        } else {
-                                            MaterialTheme.colorScheme.onSurfaceVariant
-                                        }
+                                        color = cardSubFg
                                     )
                                 }
 
+                                if (!isActive) {
+                                    IconButton(
+                                        onClick = {
+                                            expandedAddress = if (expandedAddress == device.address) null else device.address
+                                        },
+                                        modifier = Modifier.size(34.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = if (isExpanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                                            contentDescription = if (isExpanded) "Hide options" else "Show OS options",
+                                            tint = cardSubFg,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                }
                                 IconButton(
                                     onClick = { onEditDevice(device) },
                                     modifier = Modifier.size(34.dp)
@@ -458,6 +507,7 @@ private fun SavedDevicesPane(
                                     Icon(
                                         imageVector = Icons.Rounded.Edit,
                                         contentDescription = "Rename device",
+                                        tint = cardSubFg,
                                         modifier = Modifier.size(18.dp)
                                     )
                                 }
@@ -468,54 +518,59 @@ private fun SavedDevicesPane(
                                     Icon(
                                         imageVector = Icons.Rounded.DeleteOutline,
                                         contentDescription = "Remove device",
+                                        tint = cardSubFg,
                                         modifier = Modifier.size(18.dp)
                                     )
                                 }
                             }
 
-                            val osOptions = remember(device.activeOs) {
-                                buildList {
-                                    add(HostOs.MACOS)
-                                    add(HostOs.WINDOWS)
-                                    add(HostOs.LINUX)
-                                    add(HostOs.ANDROID)
-                                    add(HostOs.IOS)
-                                    if (device.activeOs == HostOs.IPADOS) add(HostOs.IPADOS)
-                                }
-                            }
-                            Row(
-                                modifier = Modifier.horizontalScroll(rememberScrollState()),
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                verticalAlignment = Alignment.CenterVertically
+                            AnimatedVisibility(
+                                visible = isExpanded,
+                                enter = expandVertically() + fadeIn(),
+                                exit = shrinkVertically() + fadeOut()
                             ) {
-                                osOptions.forEach { os ->
-                                    val selected = device.activeOs == os
-                                    FilterChip(
-                                        selected = selected,
-                                        onClick = { onSetOsOverride(device.address, os) },
-                                        label = { Text(os.label) },
-                                        leadingIcon = if (selected) {
-                                            {
-                                                Icon(
-                                                    imageVector = Icons.Rounded.Check,
-                                                    contentDescription = null,
-                                                    modifier = Modifier.size(14.dp)
-                                                )
-                                            }
-                                        } else null
-                                    )
-                                }
-                            }
-                            if (device.activeOs == HostOs.IOS) {
-                                Text(
-                                    text = "On iPhone, turn on Settings → Accessibility → Touch → AssistiveTouch to show the cursor.",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = if (isActive) {
-                                        MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.78f)
-                                    } else {
-                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    val osOptions = remember(device.activeOs) {
+                                        buildList {
+                                            add(HostOs.MACOS)
+                                            add(HostOs.WINDOWS)
+                                            add(HostOs.LINUX)
+                                            add(HostOs.ANDROID)
+                                            add(HostOs.IOS)
+                                            if (device.activeOs == HostOs.IPADOS) add(HostOs.IPADOS)
+                                        }
                                     }
-                                )
+                                    Row(
+                                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        osOptions.forEach { os ->
+                                            val selected = device.activeOs == os
+                                            FilterChip(
+                                                selected = selected,
+                                                onClick = { onSetOsOverride(device.address, os) },
+                                                label = { Text(os.label) },
+                                                leadingIcon = if (selected) {
+                                                    {
+                                                        Icon(
+                                                            imageVector = Icons.Rounded.Check,
+                                                            contentDescription = null,
+                                                            modifier = Modifier.size(14.dp)
+                                                        )
+                                                    }
+                                                } else null
+                                            )
+                                        }
+                                    }
+                                    if (device.activeOs == HostOs.IOS) {
+                                        Text(
+                                            text = "On iPhone, turn on Settings → Accessibility → Touch → AssistiveTouch to show the cursor.",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = cardSubFg
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
@@ -769,8 +824,8 @@ private fun NearbyDeviceRow(
             .fillMaxWidth()
             .clickable(enabled = !isBusy, onClick = onClick),
         color = MaterialTheme.colorScheme.surfaceContainer,
-        shape = RoundedCornerShape(18.dp),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+        tonalElevation = 1.dp,
+        shape = RoundedCornerShape(20.dp)
     ) {
         Row(
             modifier = Modifier
@@ -823,10 +878,12 @@ private fun NearbyDeviceRow(
  * In-session Settings & Calibration Modal Sheet covering Mouse DPI/Accel, Trackpad speed,
  * Natural Scroll, 3-finger drag, Haptics intensity + test tap, and Active Host OS override.
  */
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun QuickSettingsSheet(
     activeDevice: HostDevice?,
+    themeMode: AppThemeMode,
+    dynamicColor: Boolean,
     mouseDpi: Int,
     mouseAcceleration: Boolean,
     surfaceProfile: SurfaceProfile,
@@ -836,6 +893,8 @@ fun QuickSettingsSheet(
     hapticIntensity: HapticIntensity,
     gestureConfig: TrackpadGestureConfig,
     onDismiss: () -> Unit,
+    onThemeModeChange: (AppThemeMode) -> Unit,
+    onDynamicColorChange: (Boolean) -> Unit,
     onMouseDpiChange: (Int) -> Unit,
     onMouseAccelerationChange: (Boolean) -> Unit,
     onSurfaceProfileChange: (SurfaceProfile) -> Unit,
@@ -875,6 +934,61 @@ fun QuickSettingsSheet(
                 }
             }
 
+            // Appearance section (Light / Dark / System + Dynamic wallpaper colors)
+            SectionCard(title = "Appearance") {
+                val themeToggleColors = ToggleButtonDefaults.colors(
+                    containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    contentColor = MaterialTheme.colorScheme.onSurface,
+                    checkedContainerColor = MaterialTheme.colorScheme.primary,
+                    checkedContentColor = MaterialTheme.colorScheme.onPrimary
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    val modes = AppThemeMode.entries
+                    modes.forEachIndexed { idx, mode ->
+                        val shapes = when (idx) {
+                            0 -> ButtonGroupDefaults.connectedLeadingButtonShapes()
+                            modes.lastIndex -> ButtonGroupDefaults.connectedTrailingButtonShapes()
+                            else -> ButtonGroupDefaults.connectedMiddleButtonShapes()
+                        }
+                        ToggleButton(
+                            checked = themeMode == mode,
+                            onCheckedChange = { onThemeModeChange(mode) },
+                            shapes = shapes,
+                            colors = themeToggleColors,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(
+                                imageVector = when (mode) {
+                                    AppThemeMode.SYSTEM -> Icons.Rounded.BrightnessAuto
+                                    AppThemeMode.LIGHT -> Icons.Rounded.LightMode
+                                    AppThemeMode.DARK -> Icons.Rounded.DarkMode
+                                },
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(Modifier.width(5.dp))
+                            Text(mode.label, maxLines = 1)
+                        }
+                    }
+                }
+                val supportsDynamic = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+                ToggleRow(
+                    title = "Dynamic colors",
+                    subtitle = if (supportsDynamic) {
+                        "Match wallpaper palette with crisp contrast"
+                    } else {
+                        "Requires Android 12 or newer (using Polygamouse palette)"
+                    },
+                    checked = dynamicColor && supportsDynamic,
+                    enabled = supportsDynamic,
+                    onCheckedChange = onDynamicColorChange
+                )
+            }
+
             // Host OS Profile section
             SectionCard(title = "Host OS Profile") {
                 Text(
@@ -909,9 +1023,9 @@ fun QuickSettingsSheet(
 
             // Trackpad tuning
             SectionCard(title = "Trackpad") {
-                Text(
-                    text = "Pointer speed: ${"%.2f".format(trackpadSpeed)}×",
-                    style = MaterialTheme.typography.labelLarge
+                SliderLabelRow(
+                    label = "Pointer speed",
+                    valueText = "${"%.2f".format(trackpadSpeed)}×"
                 )
                 Slider(
                     value = trackpadSpeed,
@@ -943,10 +1057,7 @@ fun QuickSettingsSheet(
                         )
                     }
                 }
-                Text(
-                    text = "Sensitivity: $mouseDpi DPI",
-                    style = MaterialTheme.typography.labelLarge
-                )
+                SliderLabelRow(label = "Sensitivity", valueText = "$mouseDpi DPI")
                 Slider(
                     value = mouseDpi.toFloat(),
                     onValueChange = {
@@ -955,9 +1066,9 @@ fun QuickSettingsSheet(
                     },
                     valueRange = 400f..3200f
                 )
-                Text(
-                    text = "Smoothing: ${(mouseSmoothing * 100).roundToInt()}%",
-                    style = MaterialTheme.typography.labelLarge
+                SliderLabelRow(
+                    label = "Smoothing",
+                    valueText = "${(mouseSmoothing * 100).roundToInt()}%"
                 )
                 Slider(
                     value = mouseSmoothing,
@@ -1041,28 +1152,73 @@ private fun SectionCard(
 }
 
 @Composable
+private fun SliderLabelRow(
+    label: String,
+    valueText: String
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(text = label, style = MaterialTheme.typography.labelLarge)
+        Surface(
+            color = MaterialTheme.colorScheme.surfaceContainerHighest,
+            shape = RoundedCornerShape(50)
+        ) {
+            Text(
+                text = valueText,
+                style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                color = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp)
+            )
+        }
+    }
+}
+
+@Composable
 private fun ToggleRow(
     title: String,
     subtitle: String,
     checked: Boolean,
+    enabled: Boolean = true,
     onCheckedChange: (Boolean) -> Unit
 ) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable { onCheckedChange(!checked) },
+            .clickable(enabled = enabled) { onCheckedChange(!checked) },
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
         Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
-            Text(text = title, style = MaterialTheme.typography.bodyMedium)
+            Text(
+                text = title,
+                style = MaterialTheme.typography.bodyMedium,
+                color = if (enabled) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant
+            )
             Text(
                 text = subtitle,
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
-        Switch(checked = checked, onCheckedChange = onCheckedChange)
+        Switch(
+            checked = checked,
+            enabled = enabled,
+            onCheckedChange = onCheckedChange,
+            thumbContent = if (checked) {
+                {
+                    Icon(
+                        imageVector = Icons.Rounded.Check,
+                        contentDescription = null,
+                        modifier = Modifier.size(SwitchDefaults.IconSize)
+                    )
+                }
+            } else {
+                null
+            }
+        )
     }
 }
 

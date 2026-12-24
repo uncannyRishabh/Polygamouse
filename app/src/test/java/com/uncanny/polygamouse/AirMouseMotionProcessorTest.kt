@@ -650,4 +650,499 @@ class AirMouseMotionProcessorTest {
 
         assertTrue(abs(dHigh.first) > abs(dLow.first) * 3.5f)
     }
+
+    @Test
+    fun gyro_calibrationDuringMidAirWave_neverPoisonsBias() {
+        val processor = AirMouseMotionProcessor().apply {
+            active = true
+        }
+        processor.requestRecalibrate()
+
+        var ts = 0L
+        val dtNs = 8_000_000L
+        // User waves phone at 0.55 rad/s during the entire 1.2s calibration window.
+        // Timeout is 1.0s (125 samples @ 8ms), after which it falls back cleanly to bias=(0,0,0)
+        // and begins tracking the active hand motion normally instead of baking it into bias.
+        repeat(150) { i ->
+            ts += dtNs
+            val d = processor.processGyro(0.25f, 0.15f, 0.55f, ts)
+            if (i < 125) {
+                assertNull("Expected null while stillness-gated calibration waits (sample $i)", d)
+            }
+        }
+        assertFalse("Calibration should time out safely instead of blocking forever", processor.calibrating)
+        assertEquals(0f, processor.currentBiasX, 1e-5f)
+        assertEquals(0f, processor.currentBiasY, 1e-5f)
+        assertEquals(0f, processor.currentBiasZ, 1e-5f)
+
+        // Now user stops hand mid-air -> settles within a few samples and produces ZERO cursor drift!
+        repeat(120) { i ->
+            ts += dtNs
+            val d = processor.processGyro(0f, 0f, 0f, ts)
+            if (i >= 8) {
+                assertNull(
+                    "Expected zero drift when hand stops after mid-air calibration (sample $i)",
+                    d
+                )
+            }
+        }
+    }
+
+    @Test
+    fun gyro_shiftedBias_healsAndStopsDriftWhenHandStopsMidAir() {
+        val processor = AirMouseMotionProcessor().apply {
+            active = true
+        }
+        processor.requestRecalibrate()
+
+        var ts = 0L
+        val dtNs = 8_000_000L
+        // Calibrate with a 0.10 rad/s offset (passes max plausible bias <= 0.14)
+        repeat(28) {
+            ts += dtNs
+            processor.processGyro(0f, 0f, 0.10f, ts)
+        }
+        assertFalse(processor.calibrating)
+        assertEquals(0.10f, processor.currentBiasZ, 1e-4f)
+
+        // Now hand is truly stopped at 0.0 rad/s with tiny ±0.015 tremor for 1.5s
+        var lateMoved = 0
+        repeat(190) { i ->
+            ts += dtNs
+            val tremor = 0.015f * sin(2.0 * Math.PI * 10.0 * (i * 0.008)).toFloat()
+            val d = processor.processGyro(tremor * 0.5f, 0f, tremor, ts)
+            if (i >= 110 && d != null) lateMoved++
+        }
+        assertTrue(
+            "Expected shifted bias to self-heal below deadzone, got ${processor.currentBiasZ}",
+            abs(processor.currentBiasZ) < 0.03f
+        )
+        assertEquals("Expected zero drift after self-heal", 0, lateMoved)
+    }
+
+    @Test
+    fun gyro_midAirPhysiologicalTremor10Hz_emitsZeroDrift() {
+        val processor = AirMouseMotionProcessor().apply {
+            active = true
+        }
+        processor.requestRecalibrate()
+        var ts = 0L
+        val dtNs = 8_000_000L
+        repeat(28) {
+            ts += dtNs
+            processor.processGyro(0f, 0f, 0f, ts)
+        }
+
+        // 2 seconds of 10 Hz physiological tremor (±0.05 rad/s on yaw + pitch + roll)
+        var driftFrames = 0
+        repeat(250) { i ->
+            ts += dtNs
+            val t = i * 0.008
+            val gx = 0.048f * sin(2.0 * Math.PI * 9.5 * t).toFloat()
+            val gy = 0.045f * sin(2.0 * Math.PI * 10.5 * t + 1.0).toFloat()
+            val gz = 0.050f * sin(2.0 * Math.PI * 10.0 * t + 0.5).toFloat()
+            if (processor.processGyro(gx, gy, gz, ts) != null) {
+                driftFrames++
+            }
+        }
+        assertEquals("10 Hz mid-air tremor should not move cursor", 0, driftFrames)
+    }
+
+    @Test
+    fun gyro_fastFlickThenImmediateStop_stopsCrisplyWithoutLockingOrCoasting() {
+        val processor = AirMouseMotionProcessor().apply {
+            active = true
+        }
+        processor.requestRecalibrate()
+        var ts = 0L
+        val dtNs = 8_000_000L
+        repeat(28) {
+            ts += dtNs
+            processor.processGyro(0f, 0f, 0f, ts)
+        }
+
+        // Fast deliberate flick right (-gz = -1.2 rad/s -> +dx)
+        var flickFrames = 0
+        repeat(25) {
+            ts += dtNs
+            val d = processor.processGyro(0f, 0f, -1.2f, ts)
+            if (d != null) {
+                assertTrue("Expected rightward flick (dx > 0), got ${d.first}", d.first > 0f)
+                flickFrames++
+            }
+        }
+        assertTrue("Expected immediate response during flick, got $flickFrames frames", flickFrames >= 24)
+
+        // Stop hand abruptly with mild ±0.025 rad/s tremor for 1.5 seconds
+        var postStopFramesAfterSettle = 0
+        repeat(190) { i ->
+            ts += dtNs
+            val tremor = 0.025f * sin(2.0 * Math.PI * 10.0 * (i * 0.008)).toFloat()
+            val d = processor.processGyro(tremor * 0.6f, 0f, tremor, ts)
+            // Must settle completely within 64ms (8 samples)
+            if (i >= 8 && d != null) postStopFramesAfterSettle++
+        }
+        assertEquals("Cursor must stop crisply with zero coasting/locking", 0, postStopFramesAfterSettle)
+        assertFalse(processor.moving)
+    }
+
+    @Test
+    fun gyro_worldUpYaw_matchesFlatAndUprightGrips() {
+        fun totalDxForGrip(gravY: Float, gravZ: Float, gy: Float, gz: Float): Float {
+            val processor = AirMouseMotionProcessor().apply {
+                active = true
+                accelerationEnabled = false
+                updateGravity(0f, gravY, gravZ)
+            }
+            var ts = 0L
+            processor.processGyro(0f, 0f, 0f, ts)
+            var sum = 0f
+            repeat(50) {
+                ts += 10_000_000L
+                val d = processor.processGyro(0f, gy, gz, ts)
+                if (d != null) sum += d.first
+            }
+            return sum
+        }
+
+        val flatDx = totalDxForGrip(0f, 9.81f, 0f, -1.0f)
+        val tilted45Dx = totalDxForGrip(6.94f, 6.94f, -0.7071f, -0.7071f)
+        val uprightDx = totalDxForGrip(9.81f, 0f, -1.0f, 0f)
+
+        assertTrue("Expected significant positive dx for flat grip, got $flatDx", flatDx > 150f)
+        assertEquals("45° grip should match flat grip", flatDx, tilted45Dx, 1.5f)
+        assertEquals("Upright grip should match flat grip", flatDx, uprightDx, 1.5f)
+    }
+
+    @Test
+    fun gyro_slowIntentionalPan_tracksSmoothlyWithoutBiasEatingIt() {
+        val processor = AirMouseMotionProcessor().apply {
+            active = true
+            accelerationEnabled = false
+        }
+        processor.requestRecalibrate()
+        var ts = 0L
+        val dtNs = 10_000_000L
+        repeat(28) {
+            ts += dtNs
+            processor.processGyro(0f, 0f, 0f, ts)
+        }
+
+        // Steady slow pan at -0.15 rad/s (~8.6°/s) for 1 second
+        var totalDx = 0f
+        repeat(100) {
+            ts += dtNs
+            val d = processor.processGyro(0f, 0f, -0.15f, ts)
+            if (d != null) totalDx += d.first
+        }
+        assertTrue("Slow intentional pan should move cursor steadily, got $totalDx", totalDx > 15f)
+        assertEquals("Online bias tracker must not eat intentional pan", 0f, processor.currentBiasZ, 1e-4f)
+    }
+
+    @Test
+    fun gyro_accelerationCurve_isFrameRateIndependent() {
+        fun travelForInterval(dtNs: Long, steps: Int): Float {
+            val processor = AirMouseMotionProcessor().apply {
+                active = true
+                accelerationEnabled = true
+            }
+            var ts = 0L
+            processor.processGyro(0f, 0f, 0f, ts)
+            var sum = 0f
+            repeat(steps) {
+                ts += dtNs
+                val d = processor.processGyro(0f, 0f, -1.0f, ts)
+                if (d != null) sum += d.first
+            }
+            return sum
+        }
+
+        // Both simulate exactly 1.0 second of -1.0 rad/s rotation
+        val travel50Hz = travelForInterval(20_000_000L, 50)
+        val travel125Hz = travelForInterval(8_000_000L, 125)
+        val ratio = travel125Hz / travel50Hz
+        assertTrue("Expected 50Hz ($travel50Hz) and 125Hz ($travel125Hz) travel within 10%, ratio=$ratio", ratio in 0.90f..1.10f)
+    }
+
+    @Test
+    fun gyro_staleGapAndNonMonotonicTimestamp_noJump() {
+        val processor = AirMouseMotionProcessor().apply {
+            active = true
+        }
+        var ts = 10_000_000L
+        processor.processGyro(0f, 0f, 0f, ts)
+        ts += 10_000_000L
+        assertNotNull(processor.processGyro(0f, 0f, -1.0f, ts))
+
+        // Non-monotonic timestamp ignored
+        assertNull(processor.processGyro(0f, 0f, -1.0f, ts - 5_000_000L))
+        // 500ms gap resets filters cleanly without giant delta
+        ts += 500_000_000L
+        assertNull(processor.processGyro(0f, 0f, -1.0f, ts))
+    }
+
+    @Test
+    fun gyro_radialDeadzone_noStepJumpOnGentleOnset() {
+        val processor = AirMouseMotionProcessor().apply {
+            active = true
+            accelerationEnabled = false
+        }
+        var ts = 0L
+        val dtNs = 8_000_000L
+        processor.processGyro(0f, 0f, 0f, ts)
+
+        // Gradually ramp just above enter deadzone (0.08 rad/s)
+        var firstDelta: Float? = null
+        repeat(40) {
+            ts += dtNs
+            val d = processor.processGyro(0f, 0f, -0.08f, ts)
+            if (d != null && firstDelta == null) {
+                firstDelta = d.first
+            }
+        }
+        val first = requireNotNull(firstDelta) { "Expected gentle motion above enter deadzone to emit" }
+        assertTrue("Expected soft-knee onset without hard step jump (< 0.25 px/frame), got $first", abs(first) < 0.25f)
+    }
+
+    @Test
+    fun gyro_residualHardwareBiasAfterTimeout_healsAndStopsDrift() {
+        // Bug A1: Phone has real 0.09 rad/s constant thermal gyro bias (plausible <= 0.14).
+        // User waves during startup so initial calibration times out -> bias starts at (0,0,0).
+        // Then user holds phone completely still with tiny ±0.008 rad/s sensor noise.
+        val processor = AirMouseMotionProcessor().apply {
+            active = true
+            updateGravity(0f, 0f, 9.81f)
+        }
+        processor.requestRecalibrate()
+
+        var ts = 0L
+        val dtNs = 8_000_000L
+        // Wave during entire 1.0s calibration timeout
+        repeat(130) {
+            ts += dtNs
+            processor.processGyro(0.25f, 0.10f, 0.60f, ts)
+        }
+        assertFalse(processor.calibrating)
+        assertEquals(0f, processor.currentBiasZ, 1e-5f)
+
+        // Now hand is dead-still with constant 0.09 rad/s thermal gyro bias for 2.5s
+        var lateDriftFrames = 0
+        repeat(320) { i ->
+            ts += dtNs
+            val noise = if (i % 2 == 0) 0.006f else -0.006f
+            processor.updateGravity(0f, 0f, 9.81f)
+            val d = processor.processGyro(0f, 0f, 0.09f + noise, ts)
+            if (i >= 240 && d != null) lateDriftFrames++
+        }
+        assertEquals(
+            "Constant 0.09 rad/s bias after timeout must heal and stop drifting (biasZ=${processor.currentBiasZ})",
+            0,
+            lateDriftFrames
+        )
+    }
+
+    @Test
+    fun gyro_singleSpikeAfterStop_doesNotBypassFilterOrFastIntent() {
+        // Bug A2: Immediately on the exact sample after exiting TRACKING -> IDLE, a single 1-frame
+        // spike (e.g. tap jolt) must NOT pass raw through OneEuroFilter and trigger fast-intent bypass.
+        val processor = AirMouseMotionProcessor().apply {
+            active = true
+            accelerationEnabled = false
+        }
+        var ts = 0L
+        val dtNs = 8_000_000L
+        processor.processGyro(0f, 0f, 0f, ts)
+
+        // Move deliberately to enter TRACKING
+        repeat(12) {
+            ts += dtNs
+            processor.processGyro(0f, 0f, -1.0f, ts)
+        }
+        assertTrue(processor.moving)
+
+        // Stop exactly until TRACKING -> IDLE triggers (do NOT feed extra 0 samples afterwards)
+        var guard = 0
+        while (processor.moving && guard < 20) {
+            ts += dtNs
+            processor.processGyro(0f, 0f, 0f, ts)
+            guard++
+        }
+        assertFalse(processor.moving)
+
+        // Inject ONE single-frame spike of 0.35 rad/s (above FAST_INTENT_RAD_S = 0.28)
+        ts += dtNs
+        val spikeDelta = processor.processGyro(0f, 0f, -0.35f, ts)
+        assertNull(
+            "Single unfiltered spike immediately after stop must NOT bypass filter/fast-intent gate, got $spikeDelta",
+            spikeDelta
+        )
+        assertFalse("Processor must remain IDLE after a 1-frame spike", processor.moving)
+    }
+
+    @Test
+    fun gyro_linearAccelShake_doesNotCorruptGravityYawProjection() {
+        // Bug A3: Fast horizontal wave produces 16 m/s² raw accelerometer spike.
+        // World-up gravity vector must reject high linear-accel samples instead of bending yaw axis.
+        val processor = AirMouseMotionProcessor().apply {
+            active = true
+            accelerationEnabled = false
+            updateGravity(0f, 0f, 9.81f) // flat grip
+        }
+        var ts = 0L
+        val dtNs = 8_000_000L
+        processor.processGyro(0f, 0f, 0f, ts)
+
+        // Hammer updateGravity with strong sideways linear acceleration (16 m/s² on Y)
+        repeat(20) {
+            processor.updateGravity(0f, 16.0f, 9.81f)
+        }
+
+        // Now pure wrist roll (gy = 1.0, gz = 0.0) on a FLAT phone must still be rejected (near-zero dx)!
+        var rollLeakDx = 0f
+        repeat(25) {
+            ts += dtNs
+            val d = processor.processGyro(0f, 1.0f, 0f, ts)
+            if (d != null) rollLeakDx += abs(d.first)
+        }
+        assertTrue(
+            "Linear acceleration spike must not bend gravity and leak wrist roll into yaw, got dx=$rollLeakDx",
+            rollLeakDx < 2f
+        )
+    }
+
+    @Test
+    fun gyro_fastFlickWithElasticWristRecoil_doesNotKickBackwards() {
+        // Real human wrist stop: fast +2.0 rad/s rightward flick followed by brief -0.18 rad/s recoil for 48ms
+        val processor = AirMouseMotionProcessor().apply {
+            active = true
+            accelerationEnabled = false
+        }
+        var ts = 0L
+        val dtNs = 8_000_000L
+        processor.processGyro(0f, 0f, 0f, ts)
+
+        repeat(20) {
+            ts += dtNs
+            processor.processGyro(0f, 0f, -2.0f, ts)
+        }
+        assertTrue(processor.moving)
+
+        // Brief deceleration (16ms near 0) then elastic recoil (-0.18 rad/s for 48ms), then rest
+        var reverseDx = 0f
+        repeat(2) {
+            ts += dtNs
+            val d = processor.processGyro(0f, 0f, 0f, ts)
+            if (d != null && d.first < 0f) reverseDx += abs(d.first)
+        }
+        repeat(6) {
+            ts += dtNs
+            val d = processor.processGyro(0f, 0f, 0.18f, ts)
+            if (d != null && d.first < 0f) reverseDx += abs(d.first)
+        }
+        repeat(25) {
+            ts += dtNs
+            val d = processor.processGyro(0f, 0f, 0f, ts)
+            if (d != null && d.first < 0f) reverseDx += abs(d.first)
+        }
+        assertTrue(
+            "Elastic wrist recoil after fast flick must not kick cursor backwards significantly, got reverseDx=$reverseDx",
+            reverseDx < 0.5f
+        )
+    }
+
+    @Test
+    fun gyro_200HzTremor_biasTrackerStillCoversFullCycle() {
+        // At 200Hz (dt=5ms), 16 samples = only 80ms (< 1 full 10Hz tremor cycle!).
+        // With a shifted bias of 0.05 rad/s and 10Hz ±0.035 rad/s tremor, bias must converge accurately to 0.
+        val processor = AirMouseMotionProcessor().apply {
+            active = true
+        }
+        processor.requestRecalibrate()
+        var ts = 0L
+        val dtNs = 5_000_000L // 200Hz
+        repeat(28) {
+            ts += dtNs
+            processor.processGyro(0f, 0f, 0.05f, ts)
+        }
+        assertFalse(processor.calibrating)
+
+        // Hold still at 200Hz with 10Hz ±0.035 tremor for 2s
+        repeat(400) { i ->
+            ts += dtNs
+            val tremor = 0.035f * sin(2.0 * Math.PI * 10.0 * (i * 0.005)).toFloat()
+            processor.processGyro(0f, 0f, tremor, ts)
+        }
+        assertTrue(
+            "At 200Hz, shifted bias should heal smoothly to near 0 (< 0.025), got ${processor.currentBiasZ}",
+            abs(processor.currentBiasZ) < 0.025f
+        )
+    }
+
+    @Test
+    fun gyro_buttonTapJoltSuppression_freezesCursorBriefly() {
+        // Bug A4: Tapping LMB/RMB on screen while hovering creates a sharp 30ms gyro jolt.
+        // Calling notifyButtonInteraction() must pin cursor so click lands on target.
+        val processor = AirMouseMotionProcessor().apply {
+            active = true
+            accelerationEnabled = false
+        }
+        var ts = 100_000_000L
+        val dtNs = 8_000_000L
+        processor.processGyro(0f, 0f, 0f, ts)
+
+        // Notify button tap at current timestamp
+        processor.notifyButtonInteraction(ts)
+
+        // 40ms of sharp screen-tap jolt (0.65 rad/s)
+        var movedDuringTap = false
+        repeat(5) {
+            ts += dtNs
+            if (processor.processGyro(0.45f, 0f, 0.65f, ts) != null) {
+                movedDuringTap = true
+            }
+        }
+        assertFalse("Cursor must stay pinned during button-tap jolt window", movedDuringTap)
+
+        // After jolt window passes (> 75ms), intentional motion resumes immediately
+        repeat(10) {
+            ts += dtNs
+            processor.processGyro(0f, 0f, 0f, ts)
+        }
+        var movedAfter = false
+        repeat(12) {
+            ts += dtNs
+            if (processor.processGyro(0f, 0f, -1.0f, ts) != null) movedAfter = true
+        }
+        assertTrue("Intentional motion must resume cleanly after tap-jolt window", movedAfter)
+    }
+
+    @Test
+    fun gyro_slowVerticalTiltPanWithGravityChange_notEatenByTier2BiasTracker() {
+        // A slow intentional 0.11 rad/s pitch pan rotates gravity vector > 2° over 1s.
+        // Tier 2 ultra-still bias healer MUST NOT swallow it as hardware bias.
+        val processor = AirMouseMotionProcessor().apply {
+            active = true
+            accelerationEnabled = false
+        }
+        var ts = 0L
+        val dtNs = 8_000_000L
+        val dtSec = 0.008f
+        var angle = 0f
+        processor.updateGravity(0f, 0f, 9.81f)
+        processor.processGyro(0f, 0f, 0f, ts)
+
+        var totalDy = 0f
+        repeat(160) {
+            ts += dtNs
+            angle += 0.11f * dtSec
+            processor.updateGravity(0f, (9.81f * sin(angle)), (9.81f * cos(angle)))
+            val d = processor.processGyro(0.11f, 0f, 0f, ts)
+            if (d != null) totalDy += d.second
+        }
+        assertTrue("Slow vertical tilt pan must keep moving cursor, got dy=$totalDy", abs(totalDy) > 10f)
+        assertTrue(
+            "Tier 2 must not absorb rotating pitch pan into biasX, got ${processor.currentBiasX}",
+            abs(processor.currentBiasX) < 0.02f
+        )
+    }
 }

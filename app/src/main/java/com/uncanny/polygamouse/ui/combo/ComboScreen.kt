@@ -17,7 +17,8 @@ import androidx.compose.material.icons.rounded.Fullscreen
 import androidx.compose.material.icons.rounded.FullscreenExit
 import androidx.compose.material.icons.rounded.Keyboard
 import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material3.AssistChip
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -69,7 +70,7 @@ fun ComboScreen(
     ) {
         AnimatedVisibility(
             visible = !fullscreenKeyboard,
-            modifier = Modifier.weight(1f)
+            modifier = if (!fullscreenKeyboard) Modifier.weight(1f) else Modifier
         ) {
             TrackpadSurface(
                 sensitivity = sensitivity,
@@ -93,10 +94,11 @@ fun ComboScreen(
             )
         }
 
-        // Quick action divider bar
+        // Expressive floating toolbar strip
         Surface(
-            color = MaterialTheme.colorScheme.surfaceContainer,
-            shape = RoundedCornerShape(16.dp),
+            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+            shape = RoundedCornerShape(22.dp),
+            tonalElevation = 2.dp,
             modifier = Modifier
                 .widthIn(max = 980.dp)
                 .fillMaxWidth()
@@ -104,64 +106,76 @@ fun ComboScreen(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 8.dp, vertical = 2.dp),
+                    .padding(horizontal = 8.dp, vertical = 6.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Row(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    AssistChip(
+                    FilledTonalButton(
                         onClick = {
                             onHapticClickDown()
                             onGestureAction(GestureAction.SPOTLIGHT)
                         },
-                        label = {
-                            Text(if (hostOs.effectiveOs.isApple) "Spotlight" else "Search")
-                        },
-                        leadingIcon = {
-                            Icon(
-                                imageVector = Icons.Rounded.Search,
-                                contentDescription = null,
-                                modifier = Modifier.size(16.dp)
-                            )
-                        }
-                    )
-                    AssistChip(
+                        contentPadding = ButtonDefaults.ButtonWithIconContentPadding
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Search,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(if (hostOs.effectiveOs.isApple) "Spotlight" else "Search")
+                    }
+                    FilledTonalButton(
                         onClick = {
                             onHapticClickDown()
                             onOpenIme()
                         },
-                        label = { Text("My KB") },
-                        leadingIcon = {
-                            Icon(
-                                imageVector = Icons.Rounded.Keyboard,
-                                contentDescription = null,
-                                modifier = Modifier.size(16.dp)
-                            )
-                        }
-                    )
+                        contentPadding = ButtonDefaults.ButtonWithIconContentPadding
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Keyboard,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text("My KB")
+                    }
                 }
 
-                AssistChip(
+                FilledTonalButton(
                     onClick = {
                         onHapticClickDown()
                         onToggleFullscreenKeyboard()
                     },
-                    label = { Text(if (fullscreenKeyboard) "Split" else "Expand") },
-                    leadingIcon = {
-                        Icon(
-                            imageVector = if (fullscreenKeyboard) {
-                                Icons.Rounded.FullscreenExit
-                            } else {
-                                Icons.Rounded.Fullscreen
-                            },
-                            contentDescription = null,
-                            modifier = Modifier.size(16.dp)
+                    colors = if (fullscreenKeyboard) {
+                        ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.primary,
+                            contentColor = MaterialTheme.colorScheme.onPrimary
                         )
-                    }
-                )
+                    } else {
+                        ButtonDefaults.filledTonalButtonColors(
+                            containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                            contentColor = MaterialTheme.colorScheme.onSecondaryContainer
+                        )
+                    },
+                    contentPadding = ButtonDefaults.ButtonWithIconContentPadding
+                ) {
+                    Icon(
+                        imageVector = if (fullscreenKeyboard) {
+                            Icons.Rounded.FullscreenExit
+                        } else {
+                            Icons.Rounded.Fullscreen
+                        },
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text(if (fullscreenKeyboard) "Split" else "Expand")
+                }
             }
         }
 

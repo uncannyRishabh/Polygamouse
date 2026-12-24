@@ -21,33 +21,35 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
-// Hardware-inspired precision palette used when dynamic color is unavailable (API 28-30)
+import com.uncanny.polygamouse.domain.model.AppThemeMode
+
+// Rich hardware-inspired precision palette with guaranteed WCAG AA contrast across dark & light
 private val PolyDarkColorScheme = darkColorScheme(
-    primary = Color(0xFFB4C5FF),
-    onPrimary = Color(0xFF002A78),
-    primaryContainer = Color(0xFF1E40A8),
-    onPrimaryContainer = Color(0xFFDBE1FF),
-    secondary = Color(0xFFC1C6DD),
-    onSecondary = Color(0xFF2A3042),
-    secondaryContainer = Color(0xFF404659),
-    onSecondaryContainer = Color(0xFFDCE2F9),
-    tertiary = Color(0xFF7AD7C9),
-    onTertiary = Color(0xFF003731),
-    tertiaryContainer = Color(0xFF005048),
-    onTertiaryContainer = Color(0xFF97F3E5),
-    background = Color(0xFF0F1116),
-    onBackground = Color(0xFFE3E5EC),
-    surface = Color(0xFF0F1116),
-    onSurface = Color(0xFFE3E5EC),
-    surfaceVariant = Color(0xFF1E222B),
-    onSurfaceVariant = Color(0xFFC1C6D4),
-    surfaceContainerLowest = Color(0xFF0A0C10),
-    surfaceContainerLow = Color(0xFF161920),
-    surfaceContainer = Color(0xFF1B1F28),
-    surfaceContainerHigh = Color(0xFF252A35),
-    surfaceContainerHighest = Color(0xFF303644),
-    outline = Color(0xFF8B91A0),
-    outlineVariant = Color(0xFF39404F),
+    primary = Color(0xFFAFC4FF),
+    onPrimary = Color(0xFF002469),
+    primaryContainer = Color(0xFF1F42AD),
+    onPrimaryContainer = Color(0xFFE6EBFF),
+    secondary = Color(0xFFC8CEE8),
+    onSecondary = Color(0xFF232B42),
+    secondaryContainer = Color(0xFF39425B),
+    onSecondaryContainer = Color(0xFFE7EBFF),
+    tertiary = Color(0xFF6FE0D0),
+    onTertiary = Color(0xFF003831),
+    tertiaryContainer = Color(0xFF00574D),
+    onTertiaryContainer = Color(0xFFA6F8EB),
+    background = Color(0xFF0E1117),
+    onBackground = Color(0xFFEDF0F7),
+    surface = Color(0xFF0E1117),
+    onSurface = Color(0xFFEDF0F7),
+    surfaceVariant = Color(0xFF1F2430),
+    onSurfaceVariant = Color(0xFFCDD3E2),
+    surfaceContainerLowest = Color(0xFF090B10),
+    surfaceContainerLow = Color(0xFF151922),
+    surfaceContainer = Color(0xFF1C212C),
+    surfaceContainerHigh = Color(0xFF262C3A),
+    surfaceContainerHighest = Color(0xFF32394A),
+    outline = Color(0xFF939BB0),
+    outlineVariant = Color(0xFF40485C),
     error = Color(0xFFFFB4AB),
     onError = Color(0xFF690005),
     errorContainer = Color(0xFF93000A),
@@ -55,37 +57,41 @@ private val PolyDarkColorScheme = darkColorScheme(
 )
 
 private val PolyLightColorScheme = lightColorScheme(
-    primary = Color(0xFF2B52C7),
+    primary = Color(0xFF234BC2),
     onPrimary = Color(0xFFFFFFFF),
-    primaryContainer = Color(0xFFDBE1FF),
-    onPrimaryContainer = Color(0xFF00174B),
-    secondary = Color(0xFF565E73),
+    primaryContainer = Color(0xFFDCE4FF),
+    onPrimaryContainer = Color(0xFF00184D),
+    secondary = Color(0xFF4A5572),
     onSecondary = Color(0xFFFFFFFF),
-    secondaryContainer = Color(0xFFDAE2FB),
-    onSecondaryContainer = Color(0xFF131B2D),
-    tertiary = Color(0xFF006A60),
+    secondaryContainer = Color(0xFFE0E6F8),
+    onSecondaryContainer = Color(0xFF111A30),
+    tertiary = Color(0xFF006B60),
     onTertiary = Color(0xFFFFFFFF),
-    tertiaryContainer = Color(0xFF97F3E5),
+    tertiaryContainer = Color(0xFF9EF5E7),
     onTertiaryContainer = Color(0xFF00201C),
-    background = Color(0xFFF6F8FC),
-    onBackground = Color(0xFF171B22),
-    surface = Color(0xFFF6F8FC),
-    onSurface = Color(0xFF171B22),
-    surfaceVariant = Color(0xFFE1E5F0),
-    onSurfaceVariant = Color(0xFF444A58),
+    background = Color(0xFFF4F6FC),
+    onBackground = Color(0xFF121620),
+    surface = Color(0xFFF4F6FC),
+    onSurface = Color(0xFF121620),
+    surfaceVariant = Color(0xFFDDE3F2),
+    onSurfaceVariant = Color(0xFF3B4355),
     surfaceContainerLowest = Color(0xFFFFFFFF),
-    surfaceContainerLow = Color(0xFFF0F2F8),
-    surfaceContainer = Color(0xFFE9ECF4),
-    surfaceContainerHigh = Color(0xFFE2E6F0),
-    surfaceContainerHighest = Color(0xFFDADFEB),
-    outline = Color(0xFF747A89),
-    outlineVariant = Color(0xFFC4C8D4)
+    surfaceContainerLow = Color(0xFFECEFF8),
+    surfaceContainer = Color(0xFFE5E9F5),
+    surfaceContainerHigh = Color(0xFFDCE2F0),
+    surfaceContainerHighest = Color(0xFFD2D9EA),
+    outline = Color(0xFF697186),
+    outlineVariant = Color(0xFFB9C0D2),
+    error = Color(0xFFBA1A1A),
+    onError = Color(0xFFFFFFFF),
+    errorContainer = Color(0xFFFFDAD6),
+    onErrorContainer = Color(0xFF410002)
 )
 
 private val PolygamouseShapes = Shapes(
     extraSmall = RoundedCornerShape(8.dp),
     small = RoundedCornerShape(14.dp),
-    medium = RoundedCornerShape(20.dp),
+    medium = RoundedCornerShape(22.dp),
     large = RoundedCornerShape(28.dp),
     extraLarge = RoundedCornerShape(36.dp)
 )
@@ -93,17 +99,17 @@ private val PolygamouseShapes = Shapes(
 private val PolygamouseTypography = Typography(
     displaySmall = TextStyle(
         fontFamily = FontFamily.SansSerif,
-        fontWeight = FontWeight.SemiBold,
+        fontWeight = FontWeight.Bold,
         fontSize = 34.sp,
         lineHeight = 40.sp,
-        letterSpacing = (-0.5).sp
+        letterSpacing = (-0.6).sp
     ),
     headlineSmall = TextStyle(
         fontFamily = FontFamily.SansSerif,
-        fontWeight = FontWeight.SemiBold,
-        fontSize = 22.sp,
-        lineHeight = 28.sp,
-        letterSpacing = (-0.2).sp
+        fontWeight = FontWeight.Bold,
+        fontSize = 23.sp,
+        lineHeight = 29.sp,
+        letterSpacing = (-0.25).sp
     ),
     titleMedium = TextStyle(
         fontFamily = FontFamily.SansSerif,
@@ -114,10 +120,10 @@ private val PolygamouseTypography = Typography(
     ),
     titleSmall = TextStyle(
         fontFamily = FontFamily.SansSerif,
-        fontWeight = FontWeight.Medium,
+        fontWeight = FontWeight.SemiBold,
         fontSize = 14.sp,
         lineHeight = 20.sp,
-        letterSpacing = 0.1.sp
+        letterSpacing = 0.05.sp
     ),
     labelLarge = TextStyle(
         fontFamily = FontFamily.SansSerif,
@@ -128,17 +134,17 @@ private val PolygamouseTypography = Typography(
     ),
     labelMedium = TextStyle(
         fontFamily = FontFamily.SansSerif,
-        fontWeight = FontWeight.Medium,
-        fontSize = 11.sp,
-        lineHeight = 14.sp,
-        letterSpacing = 0.4.sp
+        fontWeight = FontWeight.SemiBold,
+        fontSize = 11.5.sp,
+        lineHeight = 15.sp,
+        letterSpacing = 0.35.sp
     ),
     labelSmall = TextStyle(
         fontFamily = FontFamily.SansSerif,
         fontWeight = FontWeight.Medium,
-        fontSize = 10.sp,
-        lineHeight = 12.sp,
-        letterSpacing = 0.4.sp
+        fontSize = 11.sp,
+        lineHeight = 14.sp,
+        letterSpacing = 0.3.sp
     ),
     bodyMedium = TextStyle(
         fontFamily = FontFamily.SansSerif,
@@ -150,25 +156,40 @@ private val PolygamouseTypography = Typography(
         fontFamily = FontFamily.SansSerif,
         fontWeight = FontWeight.Normal,
         fontSize = 12.sp,
-        lineHeight = 16.sp
+        lineHeight = 17.sp
     )
 )
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun PolygamouseTheme(
+    themeMode: AppThemeMode = AppThemeMode.SYSTEM,
     darkTheme: Boolean = isSystemInDarkTheme(),
     dynamicColor: Boolean = true,
     content: @Composable () -> Unit
 ) {
+    val useDark = when (themeMode) {
+        AppThemeMode.SYSTEM -> darkTheme
+        AppThemeMode.LIGHT -> false
+        AppThemeMode.DARK -> true
+    }
     val context = LocalContext.current
-    val colorScheme = when {
+    val baseScheme = when {
         dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> {
-            if (darkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
+            if (useDark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
         }
-        darkTheme -> PolyDarkColorScheme
+        useDark -> PolyDarkColorScheme
         else -> PolyLightColorScheme
     }
+    // Gently lift onSurfaceVariant toward onSurface so muted dynamic wallpaper palettes stay WCAG AA crisp
+    val boostedOnSurfaceVariant = androidx.compose.ui.graphics.lerp(
+        baseScheme.onSurfaceVariant,
+        baseScheme.onSurface,
+        0.24f
+    )
+    val colorScheme = baseScheme.copy(
+        onSurfaceVariant = boostedOnSurfaceVariant
+    )
 
     MaterialExpressiveTheme(
         colorScheme = colorScheme,

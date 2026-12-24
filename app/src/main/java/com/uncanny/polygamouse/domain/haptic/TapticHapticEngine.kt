@@ -171,37 +171,37 @@ class TapticHapticEngine(context: Context) {
                             )
                         }
                         Pattern.SURFACE_LIFTED -> {
-                            val prim = if (hasLowTick) {
-                                VibrationEffect.Composition.PRIMITIVE_LOW_TICK
-                            } else {
-                                VibrationEffect.Composition.PRIMITIVE_TICK
-                            }
-                            addPrimitive(prim, (0.42f * scale).coerceIn(0.1f, 1f))
+                            addPrimitive(
+                                VibrationEffect.Composition.PRIMITIVE_CLICK,
+                                (0.95f * scale).coerceIn(0.2f, 1f)
+                            )
                         }
                         Pattern.SURFACE_CALIBRATED -> {
-                            addPrimitive(
-                                VibrationEffect.Composition.PRIMITIVE_TICK,
-                                (0.62f * scale).coerceIn(0.12f, 1f)
-                            )
+                            val prim = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                                VibrationEffect.Composition.PRIMITIVE_THUD
+                            } else {
+                                VibrationEffect.Composition.PRIMITIVE_CLICK
+                            }
+                            addPrimitive(prim, (1.0f * scale).coerceIn(0.25f, 1f))
                         }
                     }
                 }.compose()
                 vib.vibrate(composition)
             } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 val effectId = when (pattern) {
-                    Pattern.SECONDARY_CLICK, Pattern.GESTURE_COMMIT, Pattern.DRAG_ENGAGED ->
+                    Pattern.SECONDARY_CLICK, Pattern.GESTURE_COMMIT, Pattern.DRAG_ENGAGED, Pattern.SURFACE_CALIBRATED ->
                         VibrationEffect.EFFECT_HEAVY_CLICK
                     Pattern.CONNECTED -> VibrationEffect.EFFECT_DOUBLE_CLICK
-                    Pattern.CLICK_DOWN -> VibrationEffect.EFFECT_CLICK
+                    Pattern.CLICK_DOWN, Pattern.SURFACE_LIFTED -> VibrationEffect.EFFECT_CLICK
                     else -> VibrationEffect.EFFECT_TICK
                 }
                 vib.vibrate(VibrationEffect.createPredefined(effectId))
             } else {
                 val durationMs = when (pattern) {
-                    Pattern.SECONDARY_CLICK, Pattern.GESTURE_COMMIT, Pattern.DRAG_ENGAGED -> 22L
+                    Pattern.SECONDARY_CLICK, Pattern.GESTURE_COMMIT, Pattern.DRAG_ENGAGED, Pattern.SURFACE_CALIBRATED -> 22L
                     Pattern.CONNECTED -> 26L
+                    Pattern.SURFACE_LIFTED -> 16L
                     Pattern.CLICK_DOWN -> 14L
-                    Pattern.SURFACE_CALIBRATED -> 12L
                     Pattern.SCROLL_TICK -> 10L
                     else -> 8L
                 }

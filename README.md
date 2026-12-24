@@ -2,9 +2,9 @@
 
 # Polygamouse
 
-Turn your Android phone into a **clientless Bluetooth HID mouse, multi-touch trackpad, and keyboard** for macOS, Windows, Linux, iPadOS, and Android—no companion software, drivers, or Wi-Fi required.
+Turn your Android phone into a **clientless Bluetooth HID mouse, multi-touch trackpad, and keyboard** for macOS, Windows, Linux, iPadOS, iOS (iPhone), and Android—no companion software, drivers, or Wi-Fi required.
 
-Built with **Jetpack Compose** and **Material 3 Expressive** (dynamic color, spring motion, and adaptive layouts).
+Built with **Jetpack Compose** and **Material 3 Expressive** (dynamic wallpaper colors, Light/Dark/System switching, spring motion, and adaptive Phone/Foldable/Tablet layouts).
 
 ---
 
@@ -12,46 +12,47 @@ Built with **Jetpack Compose** and **Material 3 Expressive** (dynamic color, spr
 
 - **Clientless Bluetooth HID Engine**
   - Registers natively via Android's `BluetoothHidDevice` API using a composite descriptor: 5-button 16-bit precision mouse (vertical + horizontal AC Pan scroll), 6KRO keyboard, and Consumer Control (media, volume, brightness, search).
-  - ~125Hz coalesced background report loop, idle sniff-mode wake-up pulse, click-and-drag state preservation, and a `connectedDevice` foreground service.
-- **Mouse Mode (Surface & Air)**
-  - **Surface Tracking**: Gyro-locked gravity manifold with One-Euro adaptive filtering, lift-off cutoff, button-tap spike suppression, and **Adaptive** (rough/sloped surfaces) or **Flat Desk** profiles.
-  - **Air Mouse**: Drift-suppressed gyroscope yaw/pitch mid-air pointing.
-  - Dedicated Left/Right click zones, detent scroll wheel, quick clutch/re-center, and per-device DPI & acceleration tuning.
+  - ~125 Hz coalesced background report loop, idle sniff-mode wake-up pulse, click-and-drag state preservation, unsigned report ID handling (`onGetReport` / `onSetReport` / `onSetProtocol`), foreground-safe auto re-registration, and a `connectedDevice` foreground service.
+  - Serialized host handoff (`disconnect → wait for STATE_DISCONNECTED + settle → connect`) with automatic fallback reconnect to the previous host if switching fails.
+- **Mouse Mode (Air Default & Surface)**
+  - **Air Mouse (Default)**: VR/joystick-inspired gyroscope pointing with a time-bounded 160 ms tremor stillness window, dual-tier thermal bias healing, gravity magnitude-confidence gating, elastic wrist-recoil suppression, `OneEuroFilter` smoothing, and click-jolt stabilization (falls back to Surface automatically when no gyroscope is present).
+  - **Surface Tracking**: Pure-IMU 6-DOF gravity manifold with raw-sensor variance ZUPT (SHOE), 3-sample median snag filter, 2nd-order LPF, **Adaptive** (rough/sloped surfaces) or **Flat Desk** profiles, and a 4-gate **Air-vs-Surface landing detector** that pauses when lifted and silently re-anchors only when set back down on a real surface.
+  - Tactile molded `LMB` / `RMB` / `Back` / `Forward` buttons, center-lit detent scroll wheel (inverted default relative to Trackpad, flips with the Natural scrolling toggle), crisp lift & recalibrated LRA haptics, zero-shift calibration status rail, clutch hold / lock toggle, and tabular per-device DPI & acceleration controls.
 - **Multi-Touch Trackpad Mode**
   - Full **1-to-5 finger** gesture engine: tap-to-click, click-and-drag, two-finger right-click/scroll/pinch/smart zoom, and customizable 3-, 4-, and 5-finger swipes and pinches (Mission Control / Task View, App Exposé, Spaces / Virtual Desktops, Launchpad, Show Desktop, and optional three-finger drag).
-  - **Taptic-Style Haptics**: `VibrationEffect.Composition` tactile profiles for press-down, release detent, secondary click, scroll ticks, gesture commits, and drag lock (Off / Light / Medium / Firm).
-- **Combo Mode & Native IME Keyboard**
-  - Split Trackpad + full hardware-emulated keyboard (`Esc`, `F1–F12`, `Fn` toggle for media/brightness/system keys, arrow cluster, navigation keys, hold-to-repeat, and sticky/latched/locked modifiers) with a fullscreen toggle.
-  - Toggle your own system **Android IME keyboard** anytime from any mode.
-- **Multi-Device Switcher & Host OS Detection**
-  - Save and switch between multiple paired hosts with per-device settings (DPI, trackpad speed, scroll direction, OS profile).
-  - Automatically detects the host OS (with manual override for macOS, Windows, Linux, iPadOS, and Android) to adapt modifier labels, gesture shortcuts, and default scroll direction.
+  - **4-finger swipe directions** are inverted relative to 3-finger swipes.
+  - Joined 2-segment click bar and **Taptic-Style Haptics** (`VibrationEffect.Composition`) with Off / Light / Medium / Firm intensity levels.
+- **Combo Mode, Vector Keyboard & Native IME Bridge**
+  - Split Trackpad + full hardware-emulated keyboard (`Esc`, `F1–F12`, `Fn` toggle with Material Rounded vector media/brightness/system icons, arrow cluster, navigation keys, hold-to-repeat, and latched-dot / locked-underline modifiers) with a fullscreen toggle.
+  - Floating **Android IME composer pill** accessible from any mode to stream typing directly over Bluetooth HID.
+- **Recent-Host Pill Switcher & Clean Host Management**
+  - Unified swipeable top pill with right-side M3 Expressive capsule indicators covering hosts connected within the **last 15 minutes** (plus any currently active host), long-name truncation, `LoadingIndicator` transition spinner, and optimistic **switch-locking** until connection settles or falls back.
+  - Clean **Host Devices** sheet showing saved hosts in a grouped connected list with expandable OS override chips, plus **Search Nearby Devices** (Classic BT discovery) and **Make Discoverable** directly inside the sheet.
+  - Automatic host OS detection with manual overrides for macOS, Windows, Linux, iPadOS, iOS, and Android. *(On iPhone, enable **Settings → Accessibility → Touch → AssistiveTouch** to show the cursor.)*
+- **Material 3 Expressive & Adaptive Layouts**
+  - **Appearance** controls in Settings: connected `System | Light | Dark` toggle + **Dynamic colors** switch (Android 12+) with contrast-boosted fallback palettes.
+  - Pure Compose `BoxWithConstraints` adaptation: left-edge `SideModeRail` at `>= 600.dp`, 2-pane `MouseScreen` at `>= 660.dp`, laptop-style stacked `ComboScreen` (`<= 980.dp`), balanced Trackpad click bar (`<= 880.dp`), and centered modal sheets (`<= 580.dp`).
 
 ---
 
 ## Requirements
 
 - **Android**: Android 9 (API 28) or higher with Bluetooth support.
-- **Host Device**: Any Bluetooth HID-capable computer, tablet, or TV.
+- **Host Device**: Any Bluetooth HID-capable computer, tablet, phone (Android / iPhone), or TV.
 - **Motion Mouse**: Accelerometer required for Surface Tracking; gyroscope recommended for Surface stabilization and required for Air Mouse mode.
 
 ---
 
 ## Installation
 
-### Install via APK (ADB)
+### Install via APK (Releases)
 
-1. Enable **USB Debugging** on your Android device and connect it to your computer.
-2. Verify the device is recognized:
+1. Download the latest APK from [GitHub Releases](https://github.com/uncannyRishabh/Polygamouse/releases).
+2. Enable **USB Debugging** on your Android device (or install directly from your file manager):
 
 ```bash
 adb devices
-```
-
-3. Install the downloaded APK directly:
-
-```bash
-adb install -r path/to/polygamouse.apk
+adb install -r Polygamouse-v1.1-debug.apk
 ```
 
 ### Build from Source
@@ -68,19 +69,20 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 ## Getting Started
 
 1. Open **Polygamouse** and grant the requested Bluetooth and notification permissions.
-2. Open the **Device Switcher** from the top bar and make your phone discoverable.
-3. On your computer, open **Bluetooth Settings** and pair with **Polygamouse**.
-4. Once connected, switch between **Mouse**, **Trackpad**, and **Combo** modes from the bottom dock, or tap the keyboard button anytime to type with your system IME.
+2. Tap the top device pill to open **Host Devices**, then use **Search Nearby Devices** or **Make Discoverable** to pair with your computer, tablet, or phone.
+3. Once connected, switch between **Mouse**, **Trackpad**, and **Combo** modes from the bottom dock (or side rail on tablets/foldables), swipe the top pill to switch between recent hosts, or tap the keyboard button anytime to type with your system IME.
 
 ---
 
 ## Testing
 
-Run the JVM unit test suite (HID report encoding, multi-touch gesture engine, OS shortcut mapping, and motion mouse processing):
+Run the JVM unit test suite (67 tests covering HID report encoding, multi-touch gesture engine, OS shortcut mapping, recent-host pill switching, Air/Surface motion physics, and real-trace CSV replays):
 
 ```bash
 ./gradlew testDebugUnitTest
 ```
+
+Project-specific development guidelines for Antigravity live in [GEMINI.md](GEMINI.md).
 
 ---
 

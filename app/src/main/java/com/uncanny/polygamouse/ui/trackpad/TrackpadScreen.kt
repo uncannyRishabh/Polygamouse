@@ -21,15 +21,17 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -38,10 +40,18 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PointMode
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -59,7 +69,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 
-private data class ActiveFingerDot(val id: Long, val x: Float, val y: Float)
+private const val MAX_TRACKED_FINGERS = 5
 
 /**
  * Full-surface edge-to-edge Multi-Touch Trackpad supporting 1 through 5 simultaneous fingers
@@ -106,8 +116,11 @@ fun TrackpadSurface(
     var isDragging by remember { mutableStateOf(false) }
     var currentFingerCount by remember { mutableIntStateOf(0) }
 
-    // Draw-phase read-only list of finger contacts so pointer moves never recompose the tree
-    val fingerDots = remember { mutableStateListOf<ActiveFingerDot>() }
+    // Preallocated primitive coordinates + single revision tick read strictly in draw phase
+    // (zero heap allocations and exactly 1 draw-only invalidation per 120Hz touch frame)
+    val fingerCoords = remember { FloatArray(MAX_TRACKED_FINGERS * 2) }
+    var activeDotCount by remember { mutableIntStateOf(0) }
+    var dotRevision by remember { mutableIntStateOf(0) }
 
     fun showBadge(label: String) {
         activeGestureBadge = label
@@ -194,48 +207,65 @@ fun TrackpadSurface(
                     .fillMaxSize()
                     .drawWithCache {
                         val stepPx = 28.dp.toPx()
-                        val dotRadius = 1.35.dp.toPx()
+                        val dotDiameter = 2.7.dp.toPx()
                         val glowRadius = 52.dp.toPx()
                         val coreRadius = 12.dp.toPx()
 
+                        // Precompute matrix dot coordinates once per size change for a single drawPoints call
+                        val gridPoints = ArrayList<Offset>()
+                        var gy = stepPx * 0.6f
+                        while (gy < size.height) {
+                            var gx = stepPx * 0.6f
+                            while (gx < size.width) {
+                                gridPoints.add(Offset(gx, gy))
+                                gx += stepPx
+                            }
+                            gy += stepPx
+                        }
+
+                        // Cache radial glow brush once at origin (avoid per-frame List + Shader allocation)
+                        val glowBrush = Brush.radialGradient(
+                            colors = listOf(
+                                touchGlowColor.copy(alpha = 0.34f),
+                                touchGlowColor.copy(alpha = 0.08f),
+                                Color.Transparent
+                            ),
+                            center = Offset.Zero,
+                            radius = glowRadius
+                        )
+                        val coreColor = touchGlowColor.copy(alpha = 0.65f)
+
                         onDrawBehind {
-                            // Subtle precision matrix dots
-                            var y = stepPx * 0.6f
-                            while (y < size.height) {
-                                var x = stepPx * 0.6f
-                                while (x < size.width) {
-                                    drawCircle(
-                                        color = gridDotColor,
-                                        radius = dotRadius,
-                                        center = Offset(x, y)
-                                    )
-                                    x += stepPx
-                                }
-                                y += stepPx
+                            // Single batched GPU call for all background precision dots
+                            if (gridPoints.isNotEmpty()) {
+                                drawPoints(
+                                    points = gridPoints,
+                                    pointMode = PointMode.Points,
+                                    color = gridDotColor,
+                                    strokeWidth = dotDiameter,
+                                    cap = StrokeCap.Round
+                                )
                             }
 
-                            // Active finger contact glows (read strictly in draw phase)
-                            for (i in 0 until fingerDots.size) {
-                                val dot = fingerDots[i]
-                                val center = Offset(dot.x, dot.y)
-                                drawCircle(
-                                    brush = Brush.radialGradient(
-                                        colors = listOf(
-                                            touchGlowColor.copy(alpha = 0.34f),
-                                            touchGlowColor.copy(alpha = 0.08f),
-                                            Color.Transparent
-                                        ),
-                                        center = center,
-                                        radius = glowRadius
-                                    ),
-                                    radius = glowRadius,
-                                    center = center
-                                )
-                                drawCircle(
-                                    color = touchGlowColor.copy(alpha = 0.65f),
-                                    radius = coreRadius,
-                                    center = center
-                                )
+                            // Observe single revision tick strictly in draw phase
+                            @Suppress("UNUSED_EXPRESSION")
+                            dotRevision
+                            val count = activeDotCount
+                            for (i in 0 until count) {
+                                val x = fingerCoords[i * 2]
+                                val y = fingerCoords[i * 2 + 1]
+                                translate(left = x, top = y) {
+                                    drawCircle(
+                                        brush = glowBrush,
+                                        radius = glowRadius,
+                                        center = Offset.Zero
+                                    )
+                                    drawCircle(
+                                        color = coreColor,
+                                        radius = coreRadius,
+                                        center = Offset.Zero
+                                    )
+                                }
                             }
                         }
                     }
@@ -243,44 +273,53 @@ fun TrackpadSurface(
                         awaitEachGesture {
                             flingJob?.cancel()
                             var hadTwoFingerScroll = false
-                            val activePoints = ArrayList<TouchPoint>(5)
+                            val activePoints = ArrayList<TouchPoint>(MAX_TRACKED_FINGERS)
 
                             do {
                                 val event = awaitPointerEvent()
-                                val timestamp = event.changes.firstOrNull()?.uptimeMillis
+                                val changes = event.changes
+                                val timestamp = changes.firstOrNull()?.uptimeMillis
                                     ?: System.currentTimeMillis()
                                 activePoints.clear()
-                                fingerDots.clear()
-                                for (change in event.changes) {
+                                var dotIdx = 0
+                                for (i in changes.indices) {
+                                    val change = changes[i]
                                     if (change.pressed) {
+                                        val px = change.position.x
+                                        val py = change.position.y
                                         activePoints.add(
                                             TouchPoint(
                                                 id = change.id.value,
-                                                x = change.position.x,
-                                                y = change.position.y
+                                                x = px,
+                                                y = py
                                             )
                                         )
-                                        fingerDots.add(
-                                            ActiveFingerDot(
-                                                id = change.id.value,
-                                                x = change.position.x,
-                                                y = change.position.y
-                                            )
-                                        )
+                                        if (dotIdx < MAX_TRACKED_FINGERS) {
+                                            fingerCoords[dotIdx * 2] = px
+                                            fingerCoords[dotIdx * 2 + 1] = py
+                                            dotIdx++
+                                        }
                                         change.consume()
                                     }
                                 }
-                                currentFingerCount = activePoints.size
+                                activeDotCount = dotIdx
+                                dotRevision++
+                                if (currentFingerCount != activePoints.size) {
+                                    currentFingerCount = activePoints.size
+                                }
                                 if (activePoints.size == 2) {
                                     hadTwoFingerScroll = true
                                 }
                                 engine.onTouchFrame(activePoints, timestamp)
                             } while (activePoints.isNotEmpty())
 
-                            fingerDots.clear()
-                            currentFingerCount = 0
+                            activeDotCount = 0
+                            dotRevision++
+                            if (currentFingerCount != 0) {
+                                currentFingerCount = 0
+                            }
 
-                            // Inertial 2-finger fling decay
+                            // Frame-rate-independent inertial 2-finger fling decay
                             if (hadTwoFingerScroll) {
                                 val (vxInit, vyInit) = engine.lastScrollVelocity()
                                 if (abs(vxInit) > 0.35f || abs(vyInit) > 0.35f) {
@@ -289,10 +328,14 @@ fun TrackpadSurface(
                                         var vy = vyInit
                                         var accX = 0f
                                         var accY = 0f
+                                        var lastNs = System.nanoTime()
                                         while (isActive && (abs(vx) > 0.08f || abs(vy) > 0.08f)) {
                                             delay(16L)
-                                            accX += vx * 16f
-                                            accY += vy * 16f
+                                            val nowNs = System.nanoTime()
+                                            val dtMs = ((nowNs - lastNs) / 1_000_000f).coerceIn(4f, 40f)
+                                            lastNs = nowNs
+                                            accX += vx * dtMs
+                                            accY += vy * dtMs
                                             var wheel = 0
                                             var pan = 0
                                             while (abs(accY) >= MultiTouchGestureEngine.SCROLL_STEP_PX) {
@@ -314,8 +357,9 @@ fun TrackpadSurface(
                                             if (wheel != 0 || pan != 0) {
                                                 currentOnScroll(wheel, pan)
                                             }
-                                            vx *= 0.88f
-                                            vy *= 0.88f
+                                            val decay = if (dtMs == 16f) 0.88f else Math.pow(0.88, (dtMs / 16f).toDouble()).toFloat()
+                                            vx *= decay
+                                            vy *= decay
                                         }
                                     }
                                 }
@@ -323,24 +367,25 @@ fun TrackpadSurface(
                         }
                     }
             ) {
-                // Minimal unobtrusive center hint when idle
+                // Clear, high-contrast center hint when idle
                 if (!compact && currentFingerCount == 0 && activeGestureBadge == null) {
                     Column(
                         modifier = Modifier
                             .align(Alignment.Center)
                             .padding(horizontal = 24.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         Text(
                             text = if (isConnected) "${hostOs.label} Trackpad" else "Multi-Touch Trackpad",
                             style = MaterialTheme.typography.titleSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.52f)
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f)
                         )
                         Text(
                             text = "1F move · 2F scroll/pinch · 3–5F gestures",
                             style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.36f)
+                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f)
                         )
                     }
                 }
@@ -396,11 +441,12 @@ fun TrackpadSurface(
                     modifier = Modifier
                         .widthIn(max = 880.dp)
                         .fillMaxWidth()
-                        .height(if (compact) 46.dp else 64.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        .height(if (compact) 48.dp else 64.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     TrackpadClickButton(
                         label = "Left Click",
+                        isLeading = true,
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxHeight(),
@@ -415,6 +461,7 @@ fun TrackpadSurface(
                     )
                     TrackpadClickButton(
                         label = "Right Click",
+                        isLeading = false,
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxHeight(),
@@ -435,27 +482,81 @@ fun TrackpadSurface(
     }
 }
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun TrackpadClickButton(
     label: String,
+    isLeading: Boolean,
     onPressChanged: (Boolean) -> Unit,
     modifier: Modifier = Modifier
 ) {
     var pressed by remember { mutableStateOf(false) }
     val currentCallback by rememberUpdatedState(onPressChanged)
-    val corner by animateDpAsState(if (pressed) 14.dp else 22.dp, label = "tpClickCorner")
-    val bgColor by animateColorAsState(
+    val outerCornerState = animateDpAsState(
+        targetValue = if (pressed) 16.dp else 28.dp,
+        animationSpec = MaterialTheme.motionScheme.fastSpatialSpec(),
+        label = "tpOuterCorner"
+    )
+    val innerCornerState = animateDpAsState(
+        targetValue = if (pressed) 16.dp else 10.dp,
+        animationSpec = MaterialTheme.motionScheme.fastSpatialSpec(),
+        label = "tpInnerCorner"
+    )
+    val scaleState = androidx.compose.animation.core.animateFloatAsState(
+        targetValue = if (pressed) 0.985f else 1f,
+        animationSpec = MaterialTheme.motionScheme.fastSpatialSpec(),
+        label = "tpClickScale"
+    )
+    val bgColorState = animateColorAsState(
         if (pressed) {
             MaterialTheme.colorScheme.primaryContainer
         } else {
-            MaterialTheme.colorScheme.surfaceContainer
+            MaterialTheme.colorScheme.surfaceContainerHigh
         },
         label = "tpClickBg"
     )
+    val borderColor = MaterialTheme.colorScheme.primary
+    val borderStrokePx = with(androidx.compose.ui.platform.LocalDensity.current) { 1.5.dp.toPx() }
+    val borderStroke = remember(borderStrokePx) { Stroke(width = borderStrokePx) }
+    val shapePath = remember { Path() }
 
-    Surface(
+    // Draw-phase animated shape/color + layer-phase scale: zero recompositions during press/release
+    Box(
+        contentAlignment = Alignment.Center,
         modifier = modifier
-            .clip(RoundedCornerShape(corner))
+            .graphicsLayer {
+                val s = scaleState.value
+                scaleX = s
+                scaleY = s
+            }
+            .drawBehind {
+                val outerPx = outerCornerState.value.toPx()
+                val innerPx = innerCornerState.value.toPx()
+                val halfStroke = if (pressed) borderStrokePx * 0.5f else 0f
+                val leftR = CornerRadius(if (isLeading) outerPx else innerPx)
+                val rightR = CornerRadius(if (isLeading) innerPx else outerPx)
+                shapePath.rewind()
+                shapePath.addRoundRect(
+                    RoundRect(
+                        left = halfStroke,
+                        top = halfStroke,
+                        right = size.width - halfStroke,
+                        bottom = size.height - halfStroke,
+                        topLeftCornerRadius = leftR,
+                        bottomLeftCornerRadius = leftR,
+                        topRightCornerRadius = rightR,
+                        bottomRightCornerRadius = rightR
+                    )
+                )
+                drawPath(path = shapePath, color = bgColorState.value)
+                if (pressed) {
+                    drawPath(
+                        path = shapePath,
+                        color = borderColor,
+                        style = borderStroke
+                    )
+                }
+            }
             .pointerInput(Unit) {
                 awaitEachGesture {
                     val event = awaitPointerEvent()
@@ -471,28 +572,17 @@ private fun TrackpadClickButton(
                         currentCallback(false)
                     }
                 }
-            },
-        color = bgColor,
-        shape = RoundedCornerShape(corner),
-        border = BorderStroke(
-            width = if (pressed) 1.5.dp else 1.dp,
+            }
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelLarge,
+            fontWeight = FontWeight.SemiBold,
             color = if (pressed) {
-                MaterialTheme.colorScheme.primary
+                MaterialTheme.colorScheme.onPrimaryContainer
             } else {
-                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+                MaterialTheme.colorScheme.onSurface
             }
         )
-    ) {
-        Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelLarge,
-                color = if (pressed) {
-                    MaterialTheme.colorScheme.onPrimaryContainer
-                } else {
-                    MaterialTheme.colorScheme.onSurfaceVariant
-                }
-            )
-        }
     }
 }

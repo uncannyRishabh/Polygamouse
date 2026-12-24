@@ -224,6 +224,14 @@ class DevicePreferencesRepo(private val context: Context) {
         update { it.copy(mouseSmoothing = smoothing.coerceIn(0f, 1f)) }
     }
 
+    suspend fun setThemeMode(mode: com.uncanny.polygamouse.domain.model.AppThemeMode) {
+        update { it.copy(themeMode = mode) }
+    }
+
+    suspend fun setDynamicColor(enabled: Boolean) {
+        update { it.copy(dynamicColor = enabled) }
+    }
+
     companion object {
         private val KEY_APP_PREFS = stringPreferencesKey("app_preferences_json")
     }

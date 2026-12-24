@@ -1,7 +1,9 @@
 package com.uncanny.polygamouse.ui.keyboard
 
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.foundation.BorderStroke
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -11,9 +13,25 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.ArrowForward
+import androidx.compose.material.icons.automirrored.rounded.VolumeDown
+import androidx.compose.material.icons.automirrored.rounded.VolumeOff
+import androidx.compose.material.icons.automirrored.rounded.VolumeUp
+import androidx.compose.material.icons.rounded.BrightnessHigh
+import androidx.compose.material.icons.rounded.BrightnessLow
+import androidx.compose.material.icons.rounded.GridView
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.SkipNext
+import androidx.compose.material.icons.rounded.SkipPrevious
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -25,7 +43,10 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -47,6 +68,7 @@ private data class KeySpec(
     val shiftLabel: String? = null,
     val code: Int = 0,
     val consumerUsage: Int? = null,
+    val icon: ImageVector? = null,
     val weight: Float = 1f,
     val isAccent: Boolean = false
 )
@@ -144,18 +166,18 @@ fun HardwareKeyboard(
             } else {
                 listOf(
                     KeySpec("Esc", code = HidKeys.ESC, weight = 1.25f, isAccent = true),
-                    KeySpec("☀−", consumerUsage = ConsumerUsages.BRIGHTNESS_DOWN),
-                    KeySpec("☀+", consumerUsage = ConsumerUsages.BRIGHTNESS_UP),
-                    KeySpec("MC", consumerUsage = ConsumerUsages.MISSION_CONTROL),
-                    KeySpec("⌕", consumerUsage = ConsumerUsages.AC_SEARCH),
-                    KeySpec("◀", consumerUsage = ConsumerUsages.AC_BACK),
-                    KeySpec("▶", consumerUsage = ConsumerUsages.AC_FORWARD),
-                    KeySpec("⏮", consumerUsage = ConsumerUsages.PREV_TRACK),
-                    KeySpec("⏯", consumerUsage = ConsumerUsages.PLAY_PAUSE),
-                    KeySpec("⏭", consumerUsage = ConsumerUsages.NEXT_TRACK),
-                    KeySpec("🔇", consumerUsage = ConsumerUsages.MUTE),
-                    KeySpec("🔉", consumerUsage = ConsumerUsages.VOLUME_DOWN),
-                    KeySpec("🔊", consumerUsage = ConsumerUsages.VOLUME_UP)
+                    KeySpec("Brightness Down", consumerUsage = ConsumerUsages.BRIGHTNESS_DOWN, icon = Icons.Rounded.BrightnessLow),
+                    KeySpec("Brightness Up", consumerUsage = ConsumerUsages.BRIGHTNESS_UP, icon = Icons.Rounded.BrightnessHigh),
+                    KeySpec("Mission Control", consumerUsage = ConsumerUsages.MISSION_CONTROL, icon = Icons.Rounded.GridView),
+                    KeySpec("Search", consumerUsage = ConsumerUsages.AC_SEARCH, icon = Icons.Rounded.Search),
+                    KeySpec("Back", consumerUsage = ConsumerUsages.AC_BACK, icon = Icons.AutoMirrored.Rounded.ArrowBack),
+                    KeySpec("Forward", consumerUsage = ConsumerUsages.AC_FORWARD, icon = Icons.AutoMirrored.Rounded.ArrowForward),
+                    KeySpec("Previous", consumerUsage = ConsumerUsages.PREV_TRACK, icon = Icons.Rounded.SkipPrevious),
+                    KeySpec("Play/Pause", consumerUsage = ConsumerUsages.PLAY_PAUSE, icon = Icons.Rounded.PlayArrow),
+                    KeySpec("Next", consumerUsage = ConsumerUsages.NEXT_TRACK, icon = Icons.Rounded.SkipNext),
+                    KeySpec("Mute", consumerUsage = ConsumerUsages.MUTE, icon = Icons.AutoMirrored.Rounded.VolumeOff),
+                    KeySpec("Volume Down", consumerUsage = ConsumerUsages.VOLUME_DOWN, icon = Icons.AutoMirrored.Rounded.VolumeDown),
+                    KeySpec("Volume Up", consumerUsage = ConsumerUsages.VOLUME_UP, icon = Icons.AutoMirrored.Rounded.VolumeUp)
                 )
             }
         }
@@ -168,6 +190,7 @@ fun HardwareKeyboard(
             for (spec in fnRow) {
                 KeyCap(
                     label = spec.label,
+                    icon = spec.icon,
                     modifier = Modifier
                         .weight(spec.weight)
                         .fillMaxHeight(),
@@ -543,10 +566,12 @@ private fun ModifierCap(
     )
 }
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun KeyCap(
     label: String,
     modifier: Modifier = Modifier,
+    icon: ImageVector? = null,
     accent: Boolean = false,
     smallText: Boolean = false,
     latchState: ModifierLatch = ModifierLatch.OFF,
@@ -558,7 +583,17 @@ private fun KeyCap(
     val scope = rememberCoroutineScope()
     var repeatJob by remember { mutableStateOf<Job?>(null) }
 
-    val bgColor by animateColorAsState(
+    val scaleState = animateFloatAsState(
+        targetValue = if (pressed) 0.93f else 1f,
+        animationSpec = MaterialTheme.motionScheme.fastSpatialSpec(),
+        label = "keyScale"
+    )
+    val cornerState = animateDpAsState(
+        targetValue = if (pressed) 5.dp else 10.dp,
+        animationSpec = MaterialTheme.motionScheme.fastSpatialSpec(),
+        label = "keyCorner"
+    )
+    val bgColorState = animateColorAsState(
         when {
             pressed -> MaterialTheme.colorScheme.primary
             latchState == ModifierLatch.LOCKED -> MaterialTheme.colorScheme.primary
@@ -574,9 +609,22 @@ private fun KeyCap(
         else -> MaterialTheme.colorScheme.onSurface
     }
 
-    Surface(
+    // Draw-phase rounded rect & color + layer-phase scale: avoids recomposing 60+ keys per animation frame
+    Box(
+        contentAlignment = Alignment.Center,
         modifier = modifier
-            .clip(RoundedCornerShape(8.dp))
+            .graphicsLayer {
+                val s = scaleState.value
+                scaleX = s
+                scaleY = s
+            }
+            .drawBehind {
+                val r = cornerState.value.toPx()
+                drawRoundRect(
+                    color = bgColorState.value,
+                    cornerRadius = CornerRadius(r, r)
+                )
+            }
             .pointerInput(repeatOnHold) {
                 awaitEachGesture {
                     val down = awaitPointerEvent()
@@ -584,37 +632,38 @@ private fun KeyCap(
                         pressed = true
                         currentOnTap()
                         down.changes.forEach { it.consume() }
-                        if (repeatOnHold) {
-                            repeatJob?.cancel()
-                            repeatJob = scope.launch {
-                                delay(360L)
-                                while (isActive) {
-                                    currentOnTap()
-                                    delay(55L)
+                        try {
+                            if (repeatOnHold) {
+                                repeatJob?.cancel()
+                                repeatJob = scope.launch {
+                                    delay(360L)
+                                    while (isActive) {
+                                        currentOnTap()
+                                        delay(55L)
+                                    }
                                 }
                             }
+                            do {
+                                val next = awaitPointerEvent()
+                                next.changes.forEach { it.consume() }
+                            } while (next.changes.any { it.pressed })
+                        } finally {
+                            repeatJob?.cancel()
+                            pressed = false
                         }
-                        do {
-                            val next = awaitPointerEvent()
-                            next.changes.forEach { it.consume() }
-                        } while (next.changes.any { it.pressed })
-                        repeatJob?.cancel()
-                        pressed = false
                     }
                 }
-            },
-        color = bgColor,
-        shape = RoundedCornerShape(8.dp),
-        border = BorderStroke(
-            width = 0.75.dp,
-            color = if (latchState != ModifierLatch.OFF) {
-                MaterialTheme.colorScheme.primary.copy(alpha = 0.75f)
-            } else {
-                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)
             }
-        )
+            .padding(horizontal = 2.dp)
     ) {
-        Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 2.dp)) {
+        if (icon != null) {
+            Icon(
+                imageVector = icon,
+                contentDescription = label,
+                tint = contentColor,
+                modifier = Modifier.size(15.dp)
+            )
+        } else {
             Text(
                 text = label,
                 fontSize = if (smallText) 10.sp else 13.sp,
@@ -623,6 +672,24 @@ private fun KeyCap(
                 maxLines = 1,
                 softWrap = false,
                 overflow = TextOverflow.Clip
+            )
+        }
+        if (latchState == ModifierLatch.LATCHED) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = 3.dp)
+                    .size(4.dp)
+                    .background(contentColor, CircleShape)
+            )
+        } else if (latchState == ModifierLatch.LOCKED) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = 3.dp)
+                    .height(2.5.dp)
+                    .width(12.dp)
+                    .background(contentColor, CircleShape)
             )
         }
     }
