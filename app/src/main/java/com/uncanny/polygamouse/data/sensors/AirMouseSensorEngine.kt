@@ -1325,7 +1325,7 @@ class SurfaceMouseProcessor {
         private const val WHIP_REVERSAL_ACCEL_MS2 = 0.45f
         private const val WHIP_REVERSAL_HOLD_NS = 65_000_000L
         private const val MAX_VELOCITY_MS = 2.5f
-        private const val DESK_SCALE_FACTOR = 0.22f
+        private const val DESK_SCALE_FACTOR = 0.14f
 
         fun median3(a: Float, b: Float, c: Float): Float {
             return if (a >= b) {
@@ -1429,7 +1429,7 @@ class AirMouseMotionProcessor {
 
         if (accelerationEnabled) {
             val speed = hypot(dx, dy)
-            val gain = (0.85f + sqrt(speed) * 0.32f).coerceIn(0.85f, 3.2f)
+            val gain = (0.75f + sqrt(speed) * 0.22f).coerceIn(0.75f, 2.2f)
             dx *= gain
             dy *= gain
         }
@@ -1443,7 +1443,7 @@ class AirMouseMotionProcessor {
     companion object {
         private const val CALIBRATION_SAMPLE_COUNT = 28
         private const val GYRO_DEADZONE_RAD_S = 0.028f
-        private const val BASE_GYRO_SENSITIVITY = 920f
+        private const val BASE_GYRO_SENSITIVITY = 460f
     }
 }
 
@@ -1497,7 +1497,7 @@ class AirMouseSensorEngine(
     @Volatile private var lastGyroY = 0f
     @Volatile private var lastGyroZ = 0f
 
-    private val _trackingMode = MutableStateFlow(MouseTrackingMode.SURFACE)
+    private val _trackingMode = MutableStateFlow(if (hasGyroscope) MouseTrackingMode.AIR else MouseTrackingMode.SURFACE)
     val trackingMode: StateFlow<MouseTrackingMode> = _trackingMode.asStateFlow()
 
     private val _isRunning = MutableStateFlow(false)

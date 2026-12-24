@@ -1,12 +1,14 @@
 package com.uncanny.polygamouse.ui.mouse
 
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -17,6 +19,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Air
@@ -58,11 +61,14 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.tooling.preview.Devices
+import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import com.uncanny.polygamouse.data.sensors.SurfaceDiagnostics
 import com.uncanny.polygamouse.domain.model.MouseButtons
 import com.uncanny.polygamouse.domain.model.MouseTrackingMode
 import com.uncanny.polygamouse.domain.model.SurfaceCalibrationState
+import com.uncanny.polygamouse.ui.theme.PolygamouseTheme
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -116,89 +122,90 @@ fun MouseScreen(
         else -> MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
     }
 
-    Column(
-        modifier = modifier.fillMaxSize(),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        // Upper hardware-style click + scroll wheel bay
-        Row(
-            modifier = Modifier
-                .weight(1f)
-                .fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
+    val clickBay: @Composable (Modifier) -> Unit = { bayModifier ->
+        Column(
+            modifier = bayModifier,
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            MouseHardwareButton(
-                label = "LMB",
-                subtitle = "Left Click",
+            Row(
                 modifier = Modifier
                     .weight(1f)
-                    .fillMaxHeight(),
-                onPressChanged = { pressed ->
-                    if (pressed) onHapticClickDown() else onHapticClickRelease()
-                    onButtonState(MouseButtons.LEFT, pressed)
-                }
-            )
+                    .fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                MouseHardwareButton(
+                    label = "LMB",
+                    subtitle = "Left Click",
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight(),
+                    onPressChanged = { pressed ->
+                        if (pressed) onHapticClickDown() else onHapticClickRelease()
+                        onButtonState(MouseButtons.LEFT, pressed)
+                    }
+                )
 
-            ScrollWheelControl(
-                naturalScroll = naturalScroll,
-                onScroll = { notches ->
-                    onHapticScrollTick()
-                    onScroll(notches)
-                },
-                onMiddleClick = { pressed ->
-                    if (pressed) onHapticClickDown() else onHapticClickRelease()
-                    onButtonState(MouseButtons.MIDDLE, pressed)
-                },
-                modifier = Modifier
-                    .width(74.dp)
-                    .fillMaxHeight()
-            )
+                ScrollWheelControl(
+                    naturalScroll = naturalScroll,
+                    onScroll = { notches ->
+                        onHapticScrollTick()
+                        onScroll(notches)
+                    },
+                    onMiddleClick = { pressed ->
+                        if (pressed) onHapticClickDown() else onHapticClickRelease()
+                        onButtonState(MouseButtons.MIDDLE, pressed)
+                    },
+                    modifier = Modifier
+                        .width(74.dp)
+                        .fillMaxHeight()
+                )
 
-            MouseHardwareButton(
-                label = "RMB",
-                subtitle = "Right Click",
+                MouseHardwareButton(
+                    label = "RMB",
+                    subtitle = "Right Click",
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight(),
+                    onPressChanged = { pressed ->
+                        if (pressed) onHapticSecondaryClick() else onHapticClickRelease()
+                        onButtonState(MouseButtons.RIGHT, pressed)
+                    }
+                )
+            }
+
+            Row(
                 modifier = Modifier
-                    .weight(1f)
-                    .fillMaxHeight(),
-                onPressChanged = { pressed ->
-                    if (pressed) onHapticSecondaryClick() else onHapticClickRelease()
-                    onButtonState(MouseButtons.RIGHT, pressed)
-                }
-            )
+                    .fillMaxWidth()
+                    .height(44.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                AuxMouseButton(
+                    label = "Back",
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight(),
+                    onPressChanged = { pressed ->
+                        if (pressed) onHapticClickDown()
+                        onButtonState(MouseButtons.BACK, pressed)
+                    }
+                )
+                AuxMouseButton(
+                    label = "Forward",
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight(),
+                    onPressChanged = { pressed ->
+                        if (pressed) onHapticClickDown()
+                        onButtonState(MouseButtons.FORWARD, pressed)
+                    }
+                )
+            }
         }
+    }
 
-        // Back / Forward auxiliary thumb buttons row
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(44.dp),
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            AuxMouseButton(
-                label = "Back",
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxHeight(),
-                onPressChanged = { pressed ->
-                    if (pressed) onHapticClickDown()
-                    onButtonState(MouseButtons.BACK, pressed)
-                }
-            )
-            AuxMouseButton(
-                label = "Forward",
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxHeight(),
-                onPressChanged = { pressed ->
-                    if (pressed) onHapticClickDown()
-                    onButtonState(MouseButtons.FORWARD, pressed)
-                }
-            )
-        }
-
-        // Lower motion calibration, clutch & DPI tuning deck
+    val controlDeck: @Composable (Modifier) -> Unit = { deckModifier ->
         Surface(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = deckModifier,
             color = MaterialTheme.colorScheme.surfaceContainer,
             shape = RoundedCornerShape(28.dp),
             border = BorderStroke(
@@ -210,27 +217,12 @@ fun MouseScreen(
                 modifier = Modifier.padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                // Mode toggle: Desk Surface (default) vs Air (Gyro)
+                // Mode toggle: Air (default, left) vs Surface (right)
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    FilterChip(
-                        selected = trackingMode == MouseTrackingMode.SURFACE,
-                        onClick = {
-                            onHapticClickDown()
-                            onTrackingModeChange(MouseTrackingMode.SURFACE)
-                        },
-                        label = { Text(MouseTrackingMode.SURFACE.label) },
-                        leadingIcon = {
-                            Icon(
-                                imageVector = Icons.Rounded.Desk,
-                                contentDescription = null,
-                                modifier = Modifier.size(16.dp)
-                            )
-                        }
-                    )
                     FilterChip(
                         selected = trackingMode == MouseTrackingMode.AIR,
                         enabled = hasGyroscope,
@@ -242,6 +234,21 @@ fun MouseScreen(
                         leadingIcon = {
                             Icon(
                                 imageVector = Icons.Rounded.Air,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                    )
+                    FilterChip(
+                        selected = trackingMode == MouseTrackingMode.SURFACE,
+                        onClick = {
+                            onHapticClickDown()
+                            onTrackingModeChange(MouseTrackingMode.SURFACE)
+                        },
+                        label = { Text(MouseTrackingMode.SURFACE.label) },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Rounded.Desk,
                                 contentDescription = null,
                                 modifier = Modifier.size(16.dp)
                             )
@@ -368,18 +375,56 @@ fun MouseScreen(
                     }
                 }
 
-                // Live progress bar during initial/explicit calibration or surface landing settle
-                val showProgress = trackingMode == MouseTrackingMode.SURFACE && (
-                    surfaceDiagnostics.state == SurfaceCalibrationState.CALIBRATING ||
-                        ((surfaceDiagnostics.state == SurfaceCalibrationState.LIFTED ||
-                            surfaceDiagnostics.state == SurfaceCalibrationState.TILT_DRIFTED) &&
-                            surfaceDiagnostics.calibrationProgress > 0f)
+                // Permanent 4.dp status rail: subtle hairline when idle, smoothly crossfades into
+                // determinate progress during calibration/landing so the layout NEVER shifts vertically.
+                val showProgress = (trackingMode == MouseTrackingMode.AIR && isCalibrating) ||
+                    (trackingMode == MouseTrackingMode.SURFACE && (
+                        surfaceDiagnostics.state == SurfaceCalibrationState.CALIBRATING ||
+                            ((surfaceDiagnostics.state == SurfaceCalibrationState.LIFTED ||
+                                surfaceDiagnostics.state == SurfaceCalibrationState.TILT_DRIFTED) &&
+                                surfaceDiagnostics.calibrationProgress > 0f)
+                        ))
+                val progressAlpha by animateFloatAsState(
+                    targetValue = if (showProgress) 1f else 0f,
+                    label = "calRailAlpha"
+                )
+                val targetProgress = when {
+                    trackingMode == MouseTrackingMode.AIR && isCalibrating -> null
+                    else -> surfaceDiagnostics.calibrationProgress.coerceIn(0f, 1f)
+                }
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(4.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(2.dp)
+                            .background(
+                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.28f),
+                                shape = CircleShape
+                            )
                     )
-                AnimatedVisibility(visible = showProgress) {
-                    LinearProgressIndicator(
-                        progress = { surfaceDiagnostics.calibrationProgress.coerceIn(0f, 1f) },
-                        modifier = Modifier.fillMaxWidth()
-                    )
+                    if (progressAlpha > 0.01f) {
+                        if (targetProgress == null) {
+                            LinearProgressIndicator(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(4.dp)
+                                    .clip(CircleShape)
+                            )
+                        } else {
+                            LinearProgressIndicator(
+                                progress = { targetProgress },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(4.dp)
+                                    .clip(CircleShape)
+                            )
+                        }
+                    }
                 }
 
                 // Hold-to-Move Clutch Pad + Lock Toggle
@@ -465,6 +510,39 @@ fun MouseScreen(
                         valueRange = 400f..3200f
                     )
                 }
+            }
+        }
+    }
+
+    BoxWithConstraints(modifier = modifier.fillMaxSize()) {
+        if (maxWidth >= 660.dp) {
+            // Adaptive 2-pane layout for unfolded foldables, tablets & landscape.
+            // Keep controlDeck >= 336.dp so Air/Surface chips + Record/Recalibrate never clip.
+            val deckWidth = (maxWidth * 0.40f).coerceIn(336.dp, 420.dp)
+            Row(
+                modifier = Modifier.fillMaxSize(),
+                horizontalArrangement = Arrangement.spacedBy(14.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                clickBay(
+                    Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                )
+                controlDeck(Modifier.width(deckWidth))
+            }
+        } else {
+            // Compact vertical phone layout
+            Column(
+                modifier = Modifier.fillMaxSize(),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                clickBay(
+                    Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                )
+                controlDeck(Modifier.fillMaxWidth())
             }
         }
     }
@@ -734,6 +812,40 @@ private fun ClutchHoldPad(
                 } else {
                     MaterialTheme.colorScheme.onSurfaceVariant
                 }
+            )
+        }
+    }
+}
+
+@Preview(name = "Mouse Phone", device = Devices.PHONE, showBackground = true)
+@Preview(name = "Mouse Foldable", device = Devices.FOLDABLE, showBackground = true)
+@Preview(name = "Mouse Tablet", device = Devices.TABLET, showBackground = true)
+@Composable
+private fun MouseScreenFormFactorPreview() {
+    PolygamouseTheme(darkTheme = true) {
+        Surface(color = MaterialTheme.colorScheme.background) {
+            MouseScreen(
+                trackingMode = MouseTrackingMode.AIR,
+                surfaceDiagnostics = SurfaceDiagnostics(state = SurfaceCalibrationState.CALIBRATED),
+                dpi = 1200,
+                accelerationEnabled = true,
+                naturalScroll = true,
+                hasGyroscope = true,
+                hasMotionSensor = true,
+                isCalibrating = false,
+                motionActive = false,
+                onTrackingModeChange = {},
+                onClutchChanged = {},
+                onRecalibrate = {},
+                onDpiChange = {},
+                onAccelerationToggle = {},
+                onButtonState = { _, _ -> },
+                onScroll = {},
+                onHapticClickDown = {},
+                onHapticClickRelease = {},
+                onHapticSecondaryClick = {},
+                onHapticScrollTick = {},
+                modifier = Modifier.padding(16.dp)
             )
         }
     }

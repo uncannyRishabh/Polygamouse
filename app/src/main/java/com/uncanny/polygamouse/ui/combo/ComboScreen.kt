@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Fullscreen
@@ -63,6 +64,7 @@ fun ComboScreen(
 ) {
     Column(
         modifier = modifier.fillMaxSize(),
+        horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         AnimatedVisibility(
@@ -95,7 +97,9 @@ fun ComboScreen(
         Surface(
             color = MaterialTheme.colorScheme.surfaceContainer,
             shape = RoundedCornerShape(16.dp),
-            modifier = Modifier.fillMaxWidth()
+            modifier = Modifier
+                .widthIn(max = 980.dp)
+                .fillMaxWidth()
         ) {
             Row(
                 modifier = Modifier
@@ -168,9 +172,12 @@ fun ComboScreen(
             modifier = if (fullscreenKeyboard) {
                 Modifier
                     .weight(1f)
+                    .widthIn(max = 980.dp)
                     .fillMaxWidth()
             } else {
-                Modifier.fillMaxWidth()
+                Modifier
+                    .widthIn(max = 980.dp)
+                    .fillMaxWidth()
             }
         ) {
             Column(

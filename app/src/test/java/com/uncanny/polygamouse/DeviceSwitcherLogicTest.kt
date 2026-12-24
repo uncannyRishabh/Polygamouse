@@ -123,4 +123,22 @@ class DeviceSwitcherLogicTest {
 
         assertEquals(listOf("MacBook Pro", "Redmi"), pill.map { it.displayName })
     }
+
+    @Test
+    fun truncateDeviceName_capsLongNamesWithEllipsisAndTrimsWhitespace() {
+        assertEquals("MacBook Pro", com.uncanny.polygamouse.domain.model.truncateDeviceName("MacBook Pro", 20))
+        assertEquals("12345678901234567890", com.uncanny.polygamouse.domain.model.truncateDeviceName("12345678901234567890", 20))
+        assertEquals("1234567890123456789…", com.uncanny.polygamouse.domain.model.truncateDeviceName("123456789012345678901", 20))
+        assertEquals("Living Room MacBook…", com.uncanny.polygamouse.domain.model.truncateDeviceName("Living Room MacBook Pro Max Ultra", 20))
+        assertEquals("Short Name", com.uncanny.polygamouse.domain.model.truncateDeviceName("  Short Name  ", 20))
+    }
+
+    @Test
+    fun appPreferences_defaultsToAirMouseMode() {
+        val prefs = com.uncanny.polygamouse.domain.model.AppPreferences()
+        assertEquals(
+            com.uncanny.polygamouse.domain.model.MouseTrackingMode.AIR,
+            prefs.mouseTrackingMode
+        )
+    }
 }

@@ -111,4 +111,29 @@ class MultiTouchGestureEngineTest {
         val triggered = events.filterIsInstance<GestureEvent.TriggerAction>()
         assertEquals(GestureAction.SHOW_DESKTOP, triggered.first().action)
     }
+
+    @Test
+    fun fourFingerSwipes_areInvertedAcrossAllDirections() {
+        fun swipe(dx: Float, dy: Float): GestureAction {
+            val events = mutableListOf<GestureEvent>()
+            val engine = MultiTouchGestureEngine { events.add(it) }
+            val start = listOf(
+                TouchPoint(1, 200f, 200f),
+                TouchPoint(2, 230f, 200f),
+                TouchPoint(3, 260f, 200f),
+                TouchPoint(4, 290f, 200f)
+            )
+            val end = start.map { it.copy(x = it.x + dx, y = it.y + dy) }
+            engine.onTouchFrame(start, 0L)
+            engine.onTouchFrame(end, 60L)
+            engine.onTouchFrame(emptyList(), 100L)
+            return events.filterIsInstance<GestureEvent.TriggerAction>().single().action
+        }
+
+        // Physical left/right/up/down swipes emit the inverted 4-finger actions
+        assertEquals(GestureAction.SPACE_RIGHT, swipe(dx = -160f, dy = 0f))
+        assertEquals(GestureAction.SPACE_LEFT, swipe(dx = 160f, dy = 0f))
+        assertEquals(GestureAction.APP_EXPOSE, swipe(dx = 0f, dy = -160f))
+        assertEquals(GestureAction.MISSION_CONTROL, swipe(dx = 0f, dy = 160f))
+    }
 }

@@ -33,11 +33,13 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -107,8 +109,11 @@ import com.uncanny.polygamouse.domain.model.ConnectionState
 import com.uncanny.polygamouse.domain.model.HostDevice
 import com.uncanny.polygamouse.domain.model.HostOs
 import com.uncanny.polygamouse.domain.model.InputMode
+import com.uncanny.polygamouse.domain.model.MouseTrackingMode
+import com.uncanny.polygamouse.domain.model.SurfaceCalibrationState
 import com.uncanny.polygamouse.domain.model.cycleDeviceIndex
 import com.uncanny.polygamouse.domain.model.recentHostsForPill
+import com.uncanny.polygamouse.domain.model.truncateDeviceName
 import com.uncanny.polygamouse.ui.combo.ComboScreen
 import com.uncanny.polygamouse.ui.components.DeviceSwitcherSheet
 import com.uncanny.polygamouse.ui.components.QuickSettingsSheet
@@ -347,6 +352,32 @@ private fun PolygamouseRoot(app: PolygamouseApp) {
         sensorEngine.setTrackingMode(prefs.mouseTrackingMode)
     }
 
+    // Short tactile cues when lifting off or setting back down (recalibration done) in Surface mode
+    var prevSurfaceState by remember { mutableStateOf<SurfaceCalibrationState?>(null) }
+    var prevInSurfaceMode by remember { mutableStateOf(false) }
+    LaunchedEffect(currentMode, trackingMode, surfaceDiagnostics.state) {
+        val inSurfaceMode = currentMode == InputMode.MOUSE && trackingMode == MouseTrackingMode.SURFACE
+        val next = surfaceDiagnostics.state
+        val prev = prevSurfaceState
+        if (inSurfaceMode && prevInSurfaceMode && prev != null && prev != next) {
+            when {
+                prev == SurfaceCalibrationState.CALIBRATED &&
+                    (next == SurfaceCalibrationState.LIFTED || next == SurfaceCalibrationState.TILT_DRIFTED) -> {
+                    app.hapticEngine.playSurfaceLifted()
+                }
+                next == SurfaceCalibrationState.CALIBRATED &&
+                    (prev == SurfaceCalibrationState.LIFTED ||
+                        prev == SurfaceCalibrationState.TILT_DRIFTED ||
+                        prev == SurfaceCalibrationState.CALIBRATING ||
+                        prev == SurfaceCalibrationState.HOLD_STILL) -> {
+                    app.hapticEngine.playSurfaceCalibrated()
+                }
+            }
+        }
+        prevSurfaceState = next
+        prevInSurfaceMode = inSurfaceMode
+    }
+
     DisposableEffect(currentMode) {
         if (currentMode == InputMode.MOUSE) {
             sensorEngine.start()
@@ -358,34 +389,69 @@ private fun PolygamouseRoot(app: PolygamouseApp) {
         }
     }
 
+    // Optimistic target & lock state: immediately show the swiped/tapped host while switching
+    val connectingAddress = (connectionState as? ConnectionState.Connecting)?.address
+    val isSwitchLocked = connectingAddress != null || connectionState is ConnectionState.Disconnecting
+    val pillTargetAddress = connectingAddress ?: connectedAddress
+
     Scaffold(
         modifier = Modifier.fillMaxSize(),
         contentWindowInsets = WindowInsets.safeDrawing,
         containerColor = MaterialTheme.colorScheme.background,
         snackbarHost = { SnackbarHost(hostState = snackbarHostState) }
     ) { innerPadding ->
-        Column(
+        BoxWithConstraints(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
                 .consumeWindowInsets(innerPadding)
                 .imePadding()
-                .padding(horizontal = 12.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+                .padding(horizontal = 12.dp, vertical = 8.dp)
         ) {
-            // ── Top Utility Strip ────────────────────────────────────────────────
-            TopUtilityStrip(
-                connectedDevices = pillHosts,
-                activeTargetAddress = connectedAddress,
-                fallbackLabel = when (connectionState) {
-                    is ConnectionState.Connecting -> (connectionState as ConnectionState.Connecting).deviceName
-                    ConnectionState.PermissionRequired -> "Allow Bluetooth"
-                    ConnectionState.BluetoothDisabled -> "Bluetooth Off"
-                    else -> activeDevice?.displayName ?: "Connect Device"
-                },
-                fallbackOs = activeOs,
-                connectionState = connectionState,
-                onDeviceClick = {
+            val useNavRail = maxWidth >= 600.dp
+
+            Row(
+                modifier = Modifier.fillMaxSize(),
+                horizontalArrangement = Arrangement.spacedBy(if (useNavRail) 12.dp else 0.dp)
+            ) {
+                if (useNavRail) {
+                    SideModeRail(
+                        selectedMode = currentMode,
+                        imeOpen = showImeBridge,
+                        onSelectMode = { mode ->
+                            if (mode != currentMode) {
+                                app.hapticEngine.playClickDown()
+                                currentMode = mode
+                                scope.launch { app.preferencesRepo.setLastInputMode(mode) }
+                            }
+                        },
+                        onToggleIme = {
+                            app.hapticEngine.playClickDown()
+                            showImeBridge = !showImeBridge
+                        }
+                    )
+                }
+
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight(),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    // ── Top Utility Strip ────────────────────────────────────────────────
+                    TopUtilityStrip(
+                        connectedDevices = pillHosts,
+                        activeTargetAddress = pillTargetAddress,
+                        isSwitchLocked = isSwitchLocked,
+                        fallbackLabel = when (connectionState) {
+                            is ConnectionState.Connecting -> (connectionState as ConnectionState.Connecting).deviceName
+                            ConnectionState.PermissionRequired -> "Allow Bluetooth"
+                            ConnectionState.BluetoothDisabled -> "Bluetooth Off"
+                            else -> activeDevice?.displayName ?: "Connect Device"
+                        },
+                        fallbackOs = activeOs,
+                        connectionState = connectionState,
+                        onDeviceClick = {
                     app.hapticEngine.playClickDown()
                     if (connectionState == ConnectionState.PermissionRequired) {
                         requestPermissionsIfNeeded()
@@ -548,29 +614,33 @@ private fun PolygamouseRoot(app: PolygamouseApp) {
                 }
             }
 
-            // ── Native Android IME Bridge (accessible from any mode) ─────────────
-            ImeHidBridgeStrip(
-                visible = showImeBridge,
-                onSendKey = { mods, key -> app.hidController.sendKeyPress(mods, key) },
-                onDismiss = { showImeBridge = false }
-            )
+                    // ── Native Android IME Bridge (accessible from any mode) ─────────────
+                    ImeHidBridgeStrip(
+                        visible = showImeBridge,
+                        onSendKey = { mods, key -> app.hidController.sendKeyPress(mods, key) },
+                        onDismiss = { showImeBridge = false }
+                    )
 
-            // ── Bottom Expressive Control Dock ───────────────────────────────────
-            BottomModeDock(
-                selectedMode = currentMode,
-                imeOpen = showImeBridge,
-                onSelectMode = { mode ->
-                    if (mode != currentMode) {
-                        app.hapticEngine.playClickDown()
-                        currentMode = mode
-                        scope.launch { app.preferencesRepo.setLastInputMode(mode) }
+                    // ── Bottom Expressive Control Dock (compact screens only) ────────────
+                    if (!useNavRail) {
+                        BottomModeDock(
+                            selectedMode = currentMode,
+                            imeOpen = showImeBridge,
+                            onSelectMode = { mode ->
+                                if (mode != currentMode) {
+                                    app.hapticEngine.playClickDown()
+                                    currentMode = mode
+                                    scope.launch { app.preferencesRepo.setLastInputMode(mode) }
+                                }
+                            },
+                            onToggleIme = {
+                                app.hapticEngine.playClickDown()
+                                showImeBridge = !showImeBridge
+                            }
+                        )
                     }
-                },
-                onToggleIme = {
-                    app.hapticEngine.playClickDown()
-                    showImeBridge = !showImeBridge
                 }
-            )
+            }
         }
     }
 
@@ -578,7 +648,8 @@ private fun PolygamouseRoot(app: PolygamouseApp) {
         DeviceSwitcherSheet(
             savedDevices = savedHosts,
             connectedAddresses = connectedAddresses,
-            activeTargetAddress = connectedAddress,
+            activeTargetAddress = pillTargetAddress,
+            isSwitching = isSwitchLocked,
             bondedDevices = bondedDevices,
             nearbyDevices = nearbyDevices,
             isScanning = isScanning,
@@ -699,6 +770,7 @@ private fun PolygamouseRoot(app: PolygamouseApp) {
 private fun TopUtilityStrip(
     connectedDevices: List<HostDevice>,
     activeTargetAddress: String?,
+    isSwitchLocked: Boolean,
     fallbackLabel: String,
     fallbackOs: HostOs,
     connectionState: ConnectionState,
@@ -708,14 +780,27 @@ private fun TopUtilityStrip(
     onSettingsClick: () -> Unit
 ) {
     val isConnected = connectionState is ConnectionState.Connected
-    val isConnecting = connectionState is ConnectionState.Connecting
+    val isConnecting = isSwitchLocked || connectionState is ConnectionState.Connecting
     val canSwipe = connectedDevices.size > 1
+    val swipeEnabled = canSwipe && !isSwitchLocked
     val scope = rememberCoroutineScope()
     val density = LocalDensity.current
     val stepThresholdPx = with(density) { 38.dp.toPx() }
 
-    val activeIndex = remember(connectedDevices, activeTargetAddress) {
-        connectedDevices.indexOfFirst { it.address == activeTargetAddress }.coerceAtLeast(0)
+    // Hold optimistic target across Disconnecting -> Connecting -> Connected/Fallback
+    var optimisticTargetAddress by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(isSwitchLocked, activeTargetAddress) {
+        if (!isSwitchLocked && optimisticTargetAddress != null) {
+            optimisticTargetAddress = null
+        } else if (activeTargetAddress != null && optimisticTargetAddress == activeTargetAddress) {
+            // ConnectionState caught up to the optimistic target
+            optimisticTargetAddress = null
+        }
+    }
+    val effectiveTargetAddress = optimisticTargetAddress ?: activeTargetAddress
+
+    val activeIndex = remember(connectedDevices, effectiveTargetAddress) {
+        connectedDevices.indexOfFirst { it.address == effectiveTargetAddress }.coerceAtLeast(0)
     }
 
     var isDragging by remember { mutableStateOf(false) }
@@ -741,7 +826,7 @@ private fun TopUtilityStrip(
 
     // Compact while the finger is down & dragging; expand with spring physics on lift (commit!)
     val pillScale by animateFloatAsState(
-        targetValue = if (isDragging && canSwipe) 0.93f else 1f,
+        targetValue = if (isDragging && swipeEnabled) 0.93f else 1f,
         animationSpec = spring(
             dampingRatio = Spring.DampingRatioMediumBouncy,
             stiffness = Spring.StiffnessMediumLow
@@ -750,14 +835,15 @@ private fun TopUtilityStrip(
     )
     val pillBg by animateColorAsState(
         targetValue = when {
-            isDragging && canSwipe -> MaterialTheme.colorScheme.secondaryContainer
+            isDragging && swipeEnabled -> MaterialTheme.colorScheme.secondaryContainer
+            isConnecting -> MaterialTheme.colorScheme.secondaryContainer
             isConnected -> MaterialTheme.colorScheme.primaryContainer
             else -> MaterialTheme.colorScheme.surfaceContainerHigh
         },
         label = "pillBg"
     )
     val pillHorizontalPadding by animateDpAsState(
-        targetValue = if (isDragging && canSwipe) 12.dp else 14.dp,
+        targetValue = if (isDragging && swipeEnabled) 12.dp else 14.dp,
         animationSpec = spring(
             dampingRatio = Spring.DampingRatioNoBouncy,
             stiffness = Spring.StiffnessMedium
@@ -774,23 +860,31 @@ private fun TopUtilityStrip(
             modifier = Modifier
                 .weight(1f)
                 .semantics {
-                    if (canSwipe) {
+                    if (swipeEnabled) {
                         customActions = listOf(
                             CustomAccessibilityAction("Switch to next recent device") {
                                 val nextIdx = cycleDeviceIndex(activeIndex, connectedDevices.size, 1)
-                                connectedDevices.getOrNull(nextIdx)?.let(onSwitchDevice)
+                                connectedDevices.getOrNull(nextIdx)?.let { target ->
+                                    optimisticTargetAddress = target.address
+                                    previewIndex = nextIdx
+                                    onSwitchDevice(target)
+                                }
                                 true
                             },
                             CustomAccessibilityAction("Switch to previous recent device") {
                                 val prevIdx = cycleDeviceIndex(activeIndex, connectedDevices.size, -1)
-                                connectedDevices.getOrNull(prevIdx)?.let(onSwitchDevice)
+                                connectedDevices.getOrNull(prevIdx)?.let { target ->
+                                    optimisticTargetAddress = target.address
+                                    previewIndex = prevIdx
+                                    onSwitchDevice(target)
+                                }
                                 true
                             }
                         )
                     }
                 }
-                .pointerInput(canSwipe, connectedDevices) {
-                    if (!canSwipe) return@pointerInput
+                .pointerInput(swipeEnabled, connectedDevices, activeIndex, effectiveTargetAddress) {
+                    if (!swipeEnabled) return@pointerInput
                     detectHorizontalDragGestures(
                         onDragStart = {
                             isDragging = true
@@ -828,8 +922,9 @@ private fun TopUtilityStrip(
                                     )
                                 )
                             }
-                            // Only switch once the finger lifts and the pill expands back!
-                            if (target != null && target.address != activeTargetAddress) {
+                            // Immediately lock pill UI onto target & begin serialized handoff
+                            if (target != null && target.address != effectiveTargetAddress) {
+                                optimisticTargetAddress = target.address
                                 onSwitchDevice(target)
                             }
                         },
@@ -916,7 +1011,7 @@ private fun TopUtilityStrip(
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
                             Text(
-                                text = label.first,
+                                text = truncateDeviceName(label.first),
                                 style = MaterialTheme.typography.labelLarge,
                                 fontWeight = FontWeight.SemiBold,
                                 maxLines = 1,
@@ -989,13 +1084,18 @@ private fun TopUtilityStrip(
                                 Box(
                                     modifier = Modifier
                                         .size(width = segmentWidth, height = 9.dp)
+                                        .graphicsLayer {
+                                            alpha = if (isSwitchLocked && !selected) 0.45f else 1f
+                                        }
                                         .background(
                                             color = segmentColor,
                                             shape = RoundedCornerShape(segmentRadius)
                                         )
-                                        .clickable {
-                                            if (host.address != activeTargetAddress) {
+                                        .clickable(enabled = !isSwitchLocked) {
+                                            if (host.address != effectiveTargetAddress) {
                                                 slideDirection = if (idx > activeIndex) 1 else -1
+                                                previewIndex = idx
+                                                optimisticTargetAddress = host.address
                                                 onHapticStep()
                                                 onSwitchDevice(host)
                                             }
@@ -1120,6 +1220,96 @@ private fun BottomModeDock(
                 imageVector = Icons.Rounded.Keyboard,
                 contentDescription = "Toggle native Android keyboard"
             )
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+private fun SideModeRail(
+    selectedMode: InputMode,
+    imeOpen: Boolean,
+    onSelectMode: (InputMode) -> Unit,
+    onToggleIme: () -> Unit
+) {
+    Surface(
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        shape = RoundedCornerShape(28.dp),
+        modifier = Modifier
+            .width(76.dp)
+            .fillMaxHeight()
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 8.dp, vertical = 12.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            InputMode.entries.forEach { mode ->
+                val selected = selectedMode == mode
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    FilledIconToggleButton(
+                        checked = selected,
+                        onCheckedChange = { onSelectMode(mode) },
+                        modifier = Modifier.size(width = 56.dp, height = 40.dp)
+                    ) {
+                        Icon(
+                            imageVector = when (mode) {
+                                InputMode.MOUSE -> Icons.Rounded.Mouse
+                                InputMode.TRACKPAD -> Icons.Rounded.TouchApp
+                                InputMode.COMBO -> Icons.Rounded.KeyboardAlt
+                            },
+                            contentDescription = mode.label,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                    Text(
+                        text = mode.label,
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                        color = if (selected) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                        maxLines = 1,
+                        overflow = TextOverflow.Clip
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.weight(1f))
+
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                FilledIconToggleButton(
+                    checked = imeOpen,
+                    onCheckedChange = { onToggleIme() },
+                    modifier = Modifier.size(48.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Keyboard,
+                        contentDescription = "Toggle native Android keyboard",
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+                Text(
+                    text = "IME",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (imeOpen) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+                    maxLines = 1
+                )
+            }
         }
     }
 }

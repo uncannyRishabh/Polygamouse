@@ -247,15 +247,15 @@ class MultiTouchGestureEngine(
 
         val action = if (absY >= absX) {
             if (totalDy < 0f) {
-                if (fingers == 3) gestureConfig.threeFingerUp else gestureConfig.fourFingerUp
+                if (fingers == 3) gestureConfig.threeFingerUp else gestureConfig.fourFingerDown
             } else {
-                if (fingers == 3) gestureConfig.threeFingerDown else gestureConfig.fourFingerDown
+                if (fingers == 3) gestureConfig.threeFingerDown else gestureConfig.fourFingerUp
             }
         } else {
             if (totalDx < 0f) {
-                if (fingers == 3) gestureConfig.threeFingerLeft else gestureConfig.fourFingerLeft
+                if (fingers == 3) gestureConfig.threeFingerLeft else gestureConfig.fourFingerRight
             } else {
-                if (fingers == 3) gestureConfig.threeFingerRight else gestureConfig.fourFingerRight
+                if (fingers == 3) gestureConfig.threeFingerRight else gestureConfig.fourFingerLeft
             }
         }
 

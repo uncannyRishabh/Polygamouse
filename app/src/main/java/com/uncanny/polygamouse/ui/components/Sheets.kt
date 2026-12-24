@@ -99,6 +99,7 @@ fun DeviceSwitcherSheet(
     savedDevices: List<HostDevice>,
     connectedAddresses: Set<String>,
     activeTargetAddress: String?,
+    isSwitching: Boolean = false,
     bondedDevices: List<HostDevice>,
     nearbyDevices: List<HostDevice>,
     isScanning: Boolean,
@@ -144,6 +145,7 @@ fun DeviceSwitcherSheet(
             onDismiss()
         },
         sheetState = sheetState,
+        sheetMaxWidth = 580.dp,
         containerColor = MaterialTheme.colorScheme.surfaceContainerLow
     ) {
         AnimatedContent(
@@ -165,6 +167,7 @@ fun DeviceSwitcherSheet(
                     connectedAddresses = connectedAddresses,
                     activeTargetAddress = activeTargetAddress,
                     connectingAddress = connectingAddress,
+                    isSwitching = isSwitching,
                     discoverableRemainingSec = discoverableRemainingSec,
                     discoverableDurationSec = discoverableDurationSec,
                     connectionState = connectionState,
@@ -203,6 +206,7 @@ fun DeviceSwitcherSheet(
                     isScanning = isScanning,
                     bondingAddress = bondingAddress,
                     connectingAddress = connectingAddress,
+                    isSwitching = isSwitching,
                     scanPermissionRequired = scanPermissionRequired,
                     connectionState = connectionState,
                     onBack = { showNearby = false },
@@ -251,6 +255,7 @@ private fun SavedDevicesPane(
     connectedAddresses: Set<String>,
     activeTargetAddress: String?,
     connectingAddress: String?,
+    isSwitching: Boolean,
     discoverableRemainingSec: Int,
     discoverableDurationSec: Int,
     connectionState: ConnectionState,
@@ -371,7 +376,7 @@ private fun SavedDevicesPane(
                     Surface(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clickable { onSelectDevice(device) },
+                            .clickable(enabled = !isSwitching) { onSelectDevice(device) },
                         color = cardBg,
                         shape = RoundedCornerShape(if (isActive) 26.dp else 20.dp),
                         border = BorderStroke(
@@ -614,6 +619,7 @@ private fun NearbyDevicesPane(
     isScanning: Boolean,
     bondingAddress: String?,
     connectingAddress: String?,
+    isSwitching: Boolean,
     scanPermissionRequired: Boolean,
     connectionState: ConnectionState,
     onBack: () -> Unit,
@@ -683,7 +689,7 @@ private fun NearbyDevicesPane(
                             connectingAddress -> "Connecting…"
                             else -> "${device.activeOs.label} · Paired"
                         },
-                        isBusy = device.address == connectingAddress,
+                        isBusy = isSwitching || device.address == connectingAddress,
                         onClick = { onConnectDevice(device.address) }
                     )
                 }
@@ -742,7 +748,7 @@ private fun NearbyDevicesPane(
                             isConnecting -> "Connecting…"
                             else -> "${device.activeOs.label} · Tap to pair"
                         },
-                        isBusy = isBonding || isConnecting,
+                        isBusy = isSwitching || isBonding || isConnecting,
                         onClick = { onConnectDevice(device.address) }
                     )
                 }
@@ -847,6 +853,7 @@ fun QuickSettingsSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
+        sheetMaxWidth = 580.dp,
         containerColor = MaterialTheme.colorScheme.surfaceContainerLow
     ) {
         Column(

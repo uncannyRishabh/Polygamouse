@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -387,40 +388,46 @@ fun TrackpadSurface(
         }
 
         if (showClickBar) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(if (compact) 46.dp else 64.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            Box(
+                modifier = Modifier.fillMaxWidth(),
+                contentAlignment = Alignment.Center
             ) {
-                TrackpadClickButton(
-                    label = "Left Click",
+                Row(
                     modifier = Modifier
-                        .weight(1f)
-                        .fillMaxHeight(),
-                    onPressChanged = { pressed ->
-                        if (pressed) {
-                            currentOnHapticClickDown()
-                        } else {
-                            currentOnHapticClickRelease()
+                        .widthIn(max = 880.dp)
+                        .fillMaxWidth()
+                        .height(if (compact) 46.dp else 64.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    TrackpadClickButton(
+                        label = "Left Click",
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight(),
+                        onPressChanged = { pressed ->
+                            if (pressed) {
+                                currentOnHapticClickDown()
+                            } else {
+                                currentOnHapticClickRelease()
+                            }
+                            currentOnButtonState(MouseButtons.LEFT, pressed)
                         }
-                        currentOnButtonState(MouseButtons.LEFT, pressed)
-                    }
-                )
-                TrackpadClickButton(
-                    label = "Right Click",
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxHeight(),
-                    onPressChanged = { pressed ->
-                        if (pressed) {
-                            currentOnHapticSecondaryClick()
-                        } else {
-                            currentOnHapticClickRelease()
+                    )
+                    TrackpadClickButton(
+                        label = "Right Click",
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight(),
+                        onPressChanged = { pressed ->
+                            if (pressed) {
+                                currentOnHapticSecondaryClick()
+                            } else {
+                                currentOnHapticClickRelease()
+                            }
+                            currentOnButtonState(MouseButtons.RIGHT, pressed)
                         }
-                        currentOnButtonState(MouseButtons.RIGHT, pressed)
-                    }
-                )
+                    )
+                }
             }
         } else {
             Spacer(modifier = Modifier.height(0.dp))

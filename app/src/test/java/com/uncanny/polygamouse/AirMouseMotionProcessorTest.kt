@@ -96,8 +96,8 @@ class AirMouseMotionProcessorTest {
             move = processor.processLinearAccel(0f, slopeForwardY, slopeForwardZ, ts)
         }
         val result = requireNotNull(move)
-        assertTrue(result.second < -0.5f)
-        assertTrue(abs(result.first) < 0.05f)
+        assertTrue("Expected cursor UP (dy < -0.25f at lowered base sensitivity), got ${result.second}", result.second < -0.25f)
+        assertTrue("Expected near-zero X drift, got ${result.first}", abs(result.first) < 0.05f)
     }
 
     @Test

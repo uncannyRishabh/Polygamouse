@@ -179,6 +179,16 @@ fun recentHostsForPill(
     )
 }
 
+/**
+ * Truncates long Bluetooth device names cleanly with an ellipsis so pill OS badges
+ * and right-side switcher indicators always keep reserved space.
+ */
+fun truncateDeviceName(name: String, maxChars: Int = 20): String {
+    val trimmed = name.trim()
+    if (maxChars <= 1 || trimmed.length <= maxChars) return trimmed
+    return trimmed.take(maxChars - 1).trimEnd() + "…"
+}
+
 sealed interface ConnectionState {
     data object BluetoothDisabled : ConnectionState
     data object PermissionRequired : ConnectionState
@@ -263,7 +273,7 @@ data class AppPreferences(
     val defaultMouseAcceleration: Boolean = true,
     val defaultTrackpadSpeed: Float = 1.0f,
     val comboFullscreenKeyboard: Boolean = false,
-    val mouseTrackingMode: MouseTrackingMode = MouseTrackingMode.SURFACE,
+    val mouseTrackingMode: MouseTrackingMode = MouseTrackingMode.AIR,
     val surfaceProfile: SurfaceProfile = SurfaceProfile.ADAPTIVE,
     val mouseSmoothing: Float = 0.55f
 )

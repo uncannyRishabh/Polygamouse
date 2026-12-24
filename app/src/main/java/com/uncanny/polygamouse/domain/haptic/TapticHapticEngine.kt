@@ -22,7 +22,9 @@ class TapticHapticEngine(context: Context) {
         DRAG_ENGAGED,
         DRAG_RELEASED,
         KEY_TAP,
-        CONNECTED
+        CONNECTED,
+        SURFACE_LIFTED,
+        SURFACE_CALIBRATED
     }
 
     private val vibrator: Vibrator? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -67,6 +69,12 @@ class TapticHapticEngine(context: Context) {
 
     /** Expressive confirmation beat when connecting to a host device. */
     fun playConnectedConfirmation() = dispatch(Pattern.CONNECTED)
+
+    /** Soft short tick when Surface Mouse detects the phone was lifted off the surface. */
+    fun playSurfaceLifted() = dispatch(Pattern.SURFACE_LIFTED)
+
+    /** Crisp short tick when Surface Mouse finishes recalibrating after being set down. */
+    fun playSurfaceCalibrated() = dispatch(Pattern.SURFACE_CALIBRATED)
 
     private fun dispatch(pattern: Pattern) {
         val scale = intensity.scale
@@ -162,6 +170,20 @@ class TapticHapticEngine(context: Context) {
                                 55
                             )
                         }
+                        Pattern.SURFACE_LIFTED -> {
+                            val prim = if (hasLowTick) {
+                                VibrationEffect.Composition.PRIMITIVE_LOW_TICK
+                            } else {
+                                VibrationEffect.Composition.PRIMITIVE_TICK
+                            }
+                            addPrimitive(prim, (0.42f * scale).coerceIn(0.1f, 1f))
+                        }
+                        Pattern.SURFACE_CALIBRATED -> {
+                            addPrimitive(
+                                VibrationEffect.Composition.PRIMITIVE_TICK,
+                                (0.62f * scale).coerceIn(0.12f, 1f)
+                            )
+                        }
                     }
                 }.compose()
                 vib.vibrate(composition)
@@ -179,6 +201,7 @@ class TapticHapticEngine(context: Context) {
                     Pattern.SECONDARY_CLICK, Pattern.GESTURE_COMMIT, Pattern.DRAG_ENGAGED -> 22L
                     Pattern.CONNECTED -> 26L
                     Pattern.CLICK_DOWN -> 14L
+                    Pattern.SURFACE_CALIBRATED -> 12L
                     Pattern.SCROLL_TICK -> 10L
                     else -> 8L
                 }
