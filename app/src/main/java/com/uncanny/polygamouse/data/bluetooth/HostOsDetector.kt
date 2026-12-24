@@ -23,6 +23,7 @@ object HostOsDetector {
         val name = deviceName.orEmpty().lowercase()
 
         // Explicit Apple indicators
+        if (name.contains("iphone") || name.contains("ipod")) return HostOs.IOS
         if (name.contains("ipad")) return HostOs.IPADOS
         if (name.contains("macbook") ||
             name.contains("imac") ||
@@ -72,9 +73,18 @@ object HostOsDetector {
         // Android / TV indicators
         if (name.contains("pixel") ||
             name.contains("galaxy") ||
+            name.contains("samsung") ||
             name.contains("android") ||
             name.contains("oneplus") ||
             name.contains("xiaomi") ||
+            name.contains("redmi") ||
+            name.contains("poco") ||
+            name.contains("oppo") ||
+            name.contains("vivo") ||
+            name.contains("realme") ||
+            name.contains("nothing") ||
+            name.contains("motorola") ||
+            name.contains("moto ") ||
             name.contains("shield") ||
             name.contains("chromebook")
         ) {
@@ -99,6 +109,12 @@ object HostOsDetector {
         val name = deviceName.orEmpty().lowercase()
         return when {
             name.contains("ipad") || name.contains("tab") || name.contains("tablet") -> DeviceCategory.TABLET
+            name.contains("iphone") || name.contains("ipod") || name.contains("pixel") ||
+                name.contains("galaxy") || name.contains("samsung") || name.contains("oneplus") ||
+                name.contains("xiaomi") || name.contains("redmi") || name.contains("poco") ||
+                name.contains("oppo") || name.contains("vivo") || name.contains("realme") ||
+                name.contains("nothing") || name.contains("motorola") || name.contains("moto ") ||
+                name.contains("android") || name.contains("phone") -> DeviceCategory.PHONE
             name.contains("macbook") || name.contains("laptop") || name.contains("thinkpad") ||
                 name.contains("zenbook") || name.contains("xps") || name.contains("surface") -> DeviceCategory.LAPTOP
             name.contains("tv") || name.contains("shield") || name.contains("bravia") -> DeviceCategory.TV

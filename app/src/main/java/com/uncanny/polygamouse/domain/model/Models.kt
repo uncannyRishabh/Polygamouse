@@ -38,11 +38,15 @@ enum class HostOs(val label: String, val defaultNaturalScroll: Boolean) {
     WINDOWS("Windows", false),
     LINUX("Linux", false),
     IPADOS("iPadOS", true),
+    IOS("iOS", true),
     ANDROID("Android", false),
     UNKNOWN("Auto", true);
 
     val effectiveOs: HostOs
         get() = if (this == UNKNOWN) MACOS else this
+
+    val isApple: Boolean
+        get() = this == MACOS || this == IPADOS || this == IOS
 }
 
 @Serializable
@@ -125,14 +129,54 @@ data class HostDevice(
         get() = name.isNotBlank() && !name.equals(address, ignoreCase = true)
 }
 
+/** Default recency window for quick-switching hosts from the home-screen top pill. */
+const val RECENT_HOST_WINDOW_MS: Long = 15L * 60L * 1000L
+
 /**
- * Pure wrap-around index helper for cycling through connected/active hosts.
+ * Pure wrap-around index helper for cycling through hosts in the top pill.
  * Returns -1 when [count] <= 0.
  */
 fun cycleDeviceIndex(currentIndex: Int, count: Int, step: Int): Int {
     if (count <= 0) return -1
     val safeCurrent = if (currentIndex in 0 until count) currentIndex else 0
     return ((safeCurrent + step) % count + count) % count
+}
+
+/**
+ * Builds the compact list of hosts shown in the swipeable top pill:
+ *  - Always includes any currently connected host (or [activeTargetAddress] if found).
+ *  - Includes saved hosts connected within [windowMs] (default: last 15 minutes).
+ *  - Excludes older saved hosts so the pill stays focused.
+ *  - Sorted deterministically by displayName + address so dot positions never jump when switching.
+ */
+fun recentHostsForPill(
+    savedHosts: List<HostDevice>,
+    connectedDevices: List<HostDevice>,
+    activeTargetAddress: String?,
+    nowEpochMs: Long,
+    windowMs: Long = RECENT_HOST_WINDOW_MS
+): List<HostDevice> {
+    val savedByAddr = savedHosts.associateBy { it.address }
+    val selected = LinkedHashMap<String, HostDevice>()
+
+    // Always include live connected hosts (prefer saved alias / OS overrides)
+    for (live in connectedDevices) {
+        selected[live.address] = savedByAddr[live.address] ?: live
+    }
+
+    // Include recently connected saved hosts within the rolling window
+    for (saved in savedHosts) {
+        val last = saved.lastConnectedEpochMs
+        val isRecent = last > 0L && (nowEpochMs - last) <= windowMs
+        val isActive = saved.address == activeTargetAddress
+        if ((isRecent || isActive) && saved.address !in selected) {
+            selected[saved.address] = saved
+        }
+    }
+
+    return selected.values.sortedWith(
+        compareBy<HostDevice> { it.displayName.lowercase() }.thenBy { it.address }
+    )
 }
 
 sealed interface ConnectionState {
@@ -158,8 +202,8 @@ enum class ModifierKey(val bitMask: Int, val macLabel: String, val pcLabel: Stri
     RIGHT_ALT(0x40, "⌥", "Alt"),
     RIGHT_GUI(0x80, "⌘", "Win");
 
-    fun labelFor(os: HostOs): String = when (os.effectiveOs) {
-        HostOs.MACOS, HostOs.IPADOS -> macLabel
+    fun labelFor(os: HostOs): String = when {
+        os.effectiveOs.isApple -> macLabel
         else -> pcLabel
     }
 }

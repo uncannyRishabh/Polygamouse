@@ -9,6 +9,7 @@ import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -467,11 +468,22 @@ private fun SavedDevicesPane(
                                 }
                             }
 
+                            val osOptions = remember(device.activeOs) {
+                                buildList {
+                                    add(HostOs.MACOS)
+                                    add(HostOs.WINDOWS)
+                                    add(HostOs.LINUX)
+                                    add(HostOs.ANDROID)
+                                    add(HostOs.IOS)
+                                    if (device.activeOs == HostOs.IPADOS) add(HostOs.IPADOS)
+                                }
+                            }
                             Row(
+                                modifier = Modifier.horizontalScroll(rememberScrollState()),
                                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                listOf(HostOs.MACOS, HostOs.WINDOWS, HostOs.LINUX).forEach { os ->
+                                osOptions.forEach { os ->
                                     val selected = device.activeOs == os
                                     FilterChip(
                                         selected = selected,
@@ -488,6 +500,17 @@ private fun SavedDevicesPane(
                                         } else null
                                     )
                                 }
+                            }
+                            if (device.activeOs == HostOs.IOS) {
+                                Text(
+                                    text = "On iPhone, turn on Settings → Accessibility → Touch → AssistiveTouch to show the cursor.",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (isActive) {
+                                        MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.78f)
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    }
+                                )
                             }
                         }
                     }
@@ -852,9 +875,22 @@ fun QuickSettingsSheet(
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    val activeOs = activeDevice?.activeOs ?: HostOs.MACOS
-                    listOf(HostOs.MACOS, HostOs.WINDOWS, HostOs.LINUX).forEach { os ->
+                val activeOs = activeDevice?.activeOs ?: HostOs.MACOS
+                val osOptions = remember(activeOs) {
+                    buildList {
+                        add(HostOs.MACOS)
+                        add(HostOs.WINDOWS)
+                        add(HostOs.LINUX)
+                        add(HostOs.ANDROID)
+                        add(HostOs.IOS)
+                        if (activeOs == HostOs.IPADOS) add(HostOs.IPADOS)
+                    }
+                }
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    osOptions.forEach { os ->
                         FilterChip(
                             selected = activeOs == os,
                             onClick = { onOsOverrideChange(os) },

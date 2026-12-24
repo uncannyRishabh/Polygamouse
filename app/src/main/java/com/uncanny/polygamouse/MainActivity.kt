@@ -13,19 +13,23 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -61,6 +65,9 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearWavyProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.ToggleButton
@@ -88,6 +95,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.uncanny.polygamouse.data.bluetooth.HidForegroundService
 import com.uncanny.polygamouse.data.sensors.AirMouseSensorEngine
@@ -98,6 +108,7 @@ import com.uncanny.polygamouse.domain.model.HostDevice
 import com.uncanny.polygamouse.domain.model.HostOs
 import com.uncanny.polygamouse.domain.model.InputMode
 import com.uncanny.polygamouse.domain.model.cycleDeviceIndex
+import com.uncanny.polygamouse.domain.model.recentHostsForPill
 import com.uncanny.polygamouse.ui.combo.ComboScreen
 import com.uncanny.polygamouse.ui.components.DeviceSwitcherSheet
 import com.uncanny.polygamouse.ui.components.QuickSettingsSheet
@@ -241,22 +252,63 @@ private fun PolygamouseRoot(app: PolygamouseApp) {
         requestPermissionsIfNeeded()
     }
 
+    // Re-attempt HID registration whenever returning to foreground (e.g. after system dialogs/unlock),
+    // because Android's HidDeviceService.registerApp() rejects calls when the app isn't foreground.
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME && app.hidController.hasBluetoothPermissions()) {
+                app.hidController.start()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    val snackbarHostState = remember { SnackbarHostState() }
+    LaunchedEffect(Unit) {
+        app.hidController.hostNotice.collect { message ->
+            snackbarHostState.currentSnackbarData?.dismiss()
+            snackbarHostState.showSnackbar(
+                message = message,
+                duration = SnackbarDuration.Short
+            )
+        }
+    }
+
     // Only show hosts that have actually connected before in Saved Hosts & prefer saved aliases/OS
     val savedHosts = remember(prefs.savedDevices) {
         prefs.savedDevices.filter { it.lastConnectedEpochMs > 0L }
     }
-    val connectedHostsForPill = remember(connectedDevices, savedHosts) {
-        val savedByAddr = savedHosts.associateBy { it.address }
-        connectedDevices.map { live -> savedByAddr[live.address] ?: live }
-    }
     val connectedAddresses = remember(connectedDevices) {
         connectedDevices.map { it.address }.toSet()
     }
-
     // Active device resolution (active target > lastActive in saved > first saved)
     val connectedAddress = activeTargetAddress ?: (connectionState as? ConnectionState.Connected)?.address
-    val activeDevice = remember(savedHosts, connectedHostsForPill, connectedAddress, prefs.lastActiveAddress) {
-        connectedHostsForPill.find { it.address == connectedAddress }
+
+    // Tick clock every 30s so hosts expire after 15 minutes, AND refresh immediately whenever
+    // a new device connects or savedHosts updates so the switcher appears instantly.
+    var nowEpochMs by remember { mutableStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(savedHosts, connectedAddress) {
+        nowEpochMs = System.currentTimeMillis()
+    }
+    LaunchedEffect(Unit) {
+        while (true) {
+            kotlinx.coroutines.delay(30_000L)
+            nowEpochMs = System.currentTimeMillis()
+        }
+    }
+
+    val pillHosts = remember(savedHosts, connectedDevices, connectedAddress, nowEpochMs) {
+        recentHostsForPill(
+            savedHosts = savedHosts,
+            connectedDevices = connectedDevices,
+            activeTargetAddress = connectedAddress,
+            nowEpochMs = nowEpochMs
+        )
+    }
+    val activeDevice = remember(savedHosts, pillHosts, connectedAddress, prefs.lastActiveAddress) {
+        pillHosts.find { it.address == connectedAddress }
             ?: savedHosts.find { it.address == connectedAddress }
             ?: savedHosts.find { it.address == prefs.lastActiveAddress }
             ?: savedHosts.firstOrNull()
@@ -309,7 +361,8 @@ private fun PolygamouseRoot(app: PolygamouseApp) {
     Scaffold(
         modifier = Modifier.fillMaxSize(),
         contentWindowInsets = WindowInsets.safeDrawing,
-        containerColor = MaterialTheme.colorScheme.background
+        containerColor = MaterialTheme.colorScheme.background,
+        snackbarHost = { SnackbarHost(hostState = snackbarHostState) }
     ) { innerPadding ->
         Column(
             modifier = Modifier
@@ -322,7 +375,7 @@ private fun PolygamouseRoot(app: PolygamouseApp) {
         ) {
             // ── Top Utility Strip ────────────────────────────────────────────────
             TopUtilityStrip(
-                connectedDevices = connectedHostsForPill,
+                connectedDevices = pillHosts,
                 activeTargetAddress = connectedAddress,
                 fallbackLabel = when (connectionState) {
                     is ConnectionState.Connecting -> (connectionState as ConnectionState.Connecting).deviceName
@@ -714,37 +767,21 @@ private fun TopUtilityStrip(
 
     Row(
         modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Surface(
-            onClick = onDeviceClick,
-            shape = CircleShape,
-            color = pillBg,
-            border = BorderStroke(
-                width = 1.dp,
-                color = if (isConnected || (isDragging && canSwipe)) {
-                    MaterialTheme.colorScheme.primary.copy(alpha = if (isDragging) 0.85f else 0.6f)
-                } else {
-                    MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
-                }
-            ),
+        // Unified swipeable area wrapping the rock-steady pill AND the M3 expressive indicator strip
+        Row(
             modifier = Modifier
-                .weight(1f, fill = false)
-                .graphicsLayer {
-                    scaleX = pillScale
-                    scaleY = pillScale
-                    translationX = dragOffsetX.value
-                }
+                .weight(1f)
                 .semantics {
                     if (canSwipe) {
                         customActions = listOf(
-                            CustomAccessibilityAction("Switch to next connected device") {
+                            CustomAccessibilityAction("Switch to next recent device") {
                                 val nextIdx = cycleDeviceIndex(activeIndex, connectedDevices.size, 1)
                                 connectedDevices.getOrNull(nextIdx)?.let(onSwitchDevice)
                                 true
                             },
-                            CustomAccessibilityAction("Switch to previous connected device") {
+                            CustomAccessibilityAction("Switch to previous recent device") {
                                 val prevIdx = cycleDeviceIndex(activeIndex, connectedDevices.size, -1)
                                 connectedDevices.getOrNull(prevIdx)?.let(onSwitchDevice)
                                 true
@@ -763,7 +800,7 @@ private fun TopUtilityStrip(
                         onHorizontalDrag = { change, dragAmount ->
                             change.consume()
                             accumDragPx += dragAmount
-                            // Step through connected hosts while finger stays down; NO connect yet!
+                            // Step through recent hosts while finger stays down; NO connect yet!
                             if (accumDragPx <= -stepThresholdPx) {
                                 accumDragPx += stepThresholdPx
                                 slideDirection = 1
@@ -775,7 +812,7 @@ private fun TopUtilityStrip(
                                 previewIndex = cycleDeviceIndex(previewIndex, connectedDevices.size, -1)
                                 onHapticStep()
                             }
-                            val rubberBand = (accumDragPx * 0.24f).coerceIn(-18f, 18f)
+                            val rubberBand = (accumDragPx * 0.24f).coerceIn(-16f, 16f)
                             scope.launch { dragOffsetX.snapTo(rubberBand) }
                         },
                         onDragEnd = {
@@ -808,108 +845,196 @@ private fun TopUtilityStrip(
                             }
                         }
                     )
-                }
+                },
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            Row(
-                modifier = Modifier.padding(horizontal = pillHorizontalPadding, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            // Fixed-weight pill never jumps horizontally when switching short vs. long device names
+            Surface(
+                onClick = onDeviceClick,
+                shape = CircleShape,
+                color = pillBg,
+                border = BorderStroke(
+                    width = 1.dp,
+                    color = if (isConnected || (isDragging && canSwipe)) {
+                        MaterialTheme.colorScheme.primary.copy(alpha = if (isDragging) 0.85f else 0.6f)
+                    } else {
+                        MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+                    }
+                ),
+                modifier = Modifier
+                    .weight(1f)
+                    .height(44.dp)
+                    .graphicsLayer {
+                        scaleX = pillScale
+                        scaleY = pillScale
+                        translationX = dragOffsetX.value
+                    }
             ) {
-                if (isConnecting) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(16.dp),
-                        strokeWidth = 2.dp,
-                        color = MaterialTheme.colorScheme.primary
-                    )
-                } else {
-                    Icon(
-                        imageVector = if (isConnected) {
-                            Icons.Rounded.BluetoothConnected
-                        } else {
-                            Icons.Rounded.Bluetooth
-                        },
-                        contentDescription = null,
-                        tint = if (isConnected) {
-                            MaterialTheme.colorScheme.primary
-                        } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant
-                        },
-                        modifier = Modifier.size(18.dp)
-                    )
-                }
-
-                AnimatedContent(
-                    targetState = displayedName to displayedOs,
-                    transitionSpec = {
-                        (slideInHorizontally { width -> slideDirection * (width / 3) } + fadeIn()) togetherWith
-                            (slideOutHorizontally { width -> -slideDirection * (width / 3) } + fadeOut())
-                    },
-                    label = "pillDeviceLabel"
-                ) { label ->
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Text(
-                            text = label.first,
-                            style = MaterialTheme.typography.labelLarge,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+                Row(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(horizontal = pillHorizontalPadding),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    if (isConnecting) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(16.dp),
+                            strokeWidth = 2.dp,
+                            color = MaterialTheme.colorScheme.primary
                         )
-                        Surface(
-                            shape = RoundedCornerShape(50),
-                            color = MaterialTheme.colorScheme.surfaceContainerHighest
+                    } else {
+                        val showingLiveHost = isConnected && displayedDevice?.address == activeTargetAddress
+                        Icon(
+                            imageVector = if (showingLiveHost) {
+                                Icons.Rounded.BluetoothConnected
+                            } else {
+                                Icons.Rounded.Bluetooth
+                            },
+                            contentDescription = null,
+                            tint = if (showingLiveHost) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+
+                    AnimatedContent(
+                        targetState = displayedName to displayedOs,
+                        transitionSpec = {
+                            (slideInHorizontally { width -> slideDirection * (width / 4) } + fadeIn()) togetherWith
+                                (slideOutHorizontally { width -> -slideDirection * (width / 4) } + fadeOut())
+                        },
+                        modifier = Modifier.weight(1f),
+                        label = "pillDeviceLabel"
+                    ) { label ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
                         ) {
                             Text(
-                                text = label.second.label,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                text = label.first,
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false)
                             )
-                        }
-                    }
-                }
-
-                if (canSwipe) {
-                    if (connectedDevices.size <= 5) {
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(3.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            connectedDevices.indices.forEach { idx ->
-                                val selected = idx == safePreviewIndex
-                                val dotWidth by animateDpAsState(
-                                    targetValue = if (selected) 10.dp else 4.dp,
-                                    animationSpec = spring(stiffness = Spring.StiffnessMedium),
-                                    label = "pillDotWidth"
-                                )
-                                Box(
-                                    modifier = Modifier
-                                        .size(width = dotWidth, height = 4.dp)
-                                        .background(
-                                            color = if (selected) {
-                                                MaterialTheme.colorScheme.primary
-                                            } else {
-                                                MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f)
-                                            },
-                                            shape = CircleShape
-                                        )
+                            Spacer(Modifier.width(8.dp))
+                            Surface(
+                                shape = RoundedCornerShape(50),
+                                color = MaterialTheme.colorScheme.surfaceContainerHighest
+                            ) {
+                                Text(
+                                    text = label.second.label,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                                 )
                             }
                         }
-                    } else {
-                        Text(
-                            text = "${safePreviewIndex + 1}/${connectedDevices.size}",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+                    }
+                }
+            }
+
+            // M3 Expressive minimal capsule indicators beside the right of the pill with balanced padding
+            AnimatedVisibility(
+                visible = canSwipe,
+                enter = expandHorizontally(expandFrom = Alignment.Start) + fadeIn(),
+                exit = shrinkHorizontally(shrinkTowards = Alignment.Start) + fadeOut()
+            ) {
+                if (connectedDevices.size <= 4) {
+                    Surface(
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        border = BorderStroke(
+                            width = 1.dp,
+                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+                        ),
+                        modifier = Modifier
+                            .padding(horizontal = 8.dp)
+                            .height(44.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp),
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            connectedDevices.forEachIndexed { idx, host ->
+                                val selected = idx == safePreviewIndex
+                                val segmentWidth by animateDpAsState(
+                                    targetValue = if (selected) 24.dp else 10.dp,
+                                    animationSpec = spring(
+                                        dampingRatio = Spring.DampingRatioMediumBouncy,
+                                        stiffness = Spring.StiffnessMedium
+                                    ),
+                                    label = "expressiveSegmentWidth"
+                                )
+                                val segmentColor by animateColorAsState(
+                                    targetValue = if (selected) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.28f)
+                                    },
+                                    label = "expressiveSegmentColor"
+                                )
+                                val segmentRadius by animateDpAsState(
+                                    targetValue = if (selected) 5.dp else 3.dp,
+                                    animationSpec = spring(stiffness = Spring.StiffnessMedium),
+                                    label = "expressiveSegmentRadius"
+                                )
+                                Box(
+                                    modifier = Modifier
+                                        .size(width = segmentWidth, height = 9.dp)
+                                        .background(
+                                            color = segmentColor,
+                                            shape = RoundedCornerShape(segmentRadius)
+                                        )
+                                        .clickable {
+                                            if (host.address != activeTargetAddress) {
+                                                slideDirection = if (idx > activeIndex) 1 else -1
+                                                onHapticStep()
+                                                onSwitchDevice(host)
+                                            }
+                                        }
+                                )
+                            }
+                        }
+                    }
+                } else {
+                    Surface(
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        border = BorderStroke(
+                            width = 1.dp,
+                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+                        ),
+                        modifier = Modifier
+                            .padding(horizontal = 8.dp)
+                            .height(44.dp)
+                    ) {
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier.padding(horizontal = 12.dp)
+                        ) {
+                            Text(
+                                text = "${safePreviewIndex + 1}/${connectedDevices.size}",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
                     }
                 }
             }
         }
 
-        Spacer(Modifier.width(8.dp))
+        if (!canSwipe) {
+            Spacer(Modifier.width(8.dp))
+        }
 
         FilledTonalIconButton(
             onClick = onSettingsClick,

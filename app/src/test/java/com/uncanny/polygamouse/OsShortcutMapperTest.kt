@@ -47,4 +47,25 @@ class OsShortcutMapperTest {
         val linux = OsShortcutMapper.map(GestureAction.SPACE_RIGHT, HostOs.LINUX) as HidAction.KeyChord
         assertEquals(ModifierKey.LEFT_CTRL.bitMask or ModifierKey.LEFT_ALT.bitMask, linux.modifiers)
     }
+
+    @Test
+    fun androidAndIos_mapNativeActions() {
+        val androidHome = OsShortcutMapper.map(GestureAction.SHOW_DESKTOP, HostOs.ANDROID) as HidAction.ConsumerUsage
+        assertEquals(com.uncanny.polygamouse.data.bluetooth.ConsumerUsages.AC_HOME, androidHome.usageId)
+
+        val androidBack = OsShortcutMapper.map(GestureAction.BACK, HostOs.ANDROID) as HidAction.ConsumerUsage
+        assertEquals(com.uncanny.polygamouse.data.bluetooth.ConsumerUsages.AC_BACK, androidBack.usageId)
+
+        val iosHome = OsShortcutMapper.map(GestureAction.SHOW_DESKTOP, HostOs.IOS) as HidAction.KeyChord
+        assertEquals(ModifierKey.LEFT_GUI.bitMask, iosHome.modifiers)
+        assertEquals(listOf(HidKeys.H), iosHome.keys)
+
+        val iosSwitcher = OsShortcutMapper.map(GestureAction.MISSION_CONTROL, HostOs.IOS) as HidAction.KeyChord
+        assertEquals(ModifierKey.LEFT_GUI.bitMask, iosSwitcher.modifiers)
+        assertEquals(listOf(HidKeys.TAB), iosSwitcher.keys)
+
+        val iosSpotlight = OsShortcutMapper.map(GestureAction.SPOTLIGHT, HostOs.IOS) as HidAction.KeyChord
+        assertEquals(ModifierKey.LEFT_GUI.bitMask, iosSpotlight.modifiers)
+        assertEquals(listOf(HidKeys.SPACE), iosSpotlight.keys)
+    }
 }

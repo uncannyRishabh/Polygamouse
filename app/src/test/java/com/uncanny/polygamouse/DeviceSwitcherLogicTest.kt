@@ -73,4 +73,54 @@ class DeviceSwitcherLogicTest {
         assertEquals("ThinkPad X1", savedOnly[0].displayName)
         assertEquals("Work Mac", savedOnly[1].displayName)
     }
+
+    @Test
+    fun recentHostsForPill_filtersToWindowAlwaysKeepsConnectedAndOrdersStably() {
+        val now = 2_000_000_000_000L
+        val fiveMinAgo = now - 5 * 60 * 1000L
+        val twelveMinAgo = now - 12 * 60 * 1000L
+        val thirtyMinAgo = now - 30 * 60 * 1000L
+
+        val saved = listOf(
+            HostDevice(address = "AA:01", name = "Old Windows", lastConnectedEpochMs = thirtyMinAgo),
+            HostDevice(address = "BB:02", name = "Redmi", alias = "Phone", lastConnectedEpochMs = fiveMinAgo),
+            HostDevice(address = "CC:03", name = "MacBook Pro", lastConnectedEpochMs = twelveMinAgo),
+            HostDevice(address = "DD:04", name = "iPad", lastConnectedEpochMs = thirtyMinAgo)
+        )
+        // Even if iPad has a stale timestamp, if it is currently connected it stays in the pill
+        val connected = listOf(HostDevice(address = "DD:04", name = "iPad"))
+
+        val pill = com.uncanny.polygamouse.domain.model.recentHostsForPill(
+            savedHosts = saved,
+            connectedDevices = connected,
+            activeTargetAddress = "DD:04",
+            nowEpochMs = now
+        )
+
+        // Excludes Old Windows (30m ago, disconnected); keeps iPad (connected), MacBook Pro (12m), Phone/Redmi (5m)
+        assertEquals(listOf("iPad", "MacBook Pro", "Phone"), pill.map { it.displayName })
+        // Preserves saved alias from savedHosts over raw live name
+        assertEquals("Phone", pill.first { it.address == "BB:02" }.displayName)
+    }
+
+    @Test
+    fun recentHostsForPill_includesNewlyConnectedHostEvenIfClockIsBehind() {
+        val staleClock = 2_000_000_000_000L
+        val justConnected = staleClock + 18_000L // 18s ahead of last 30s clock tick
+        val twoMinAgo = staleClock - 2 * 60 * 1000L
+
+        val saved = listOf(
+            HostDevice(address = "AA:01", name = "MacBook Pro", lastConnectedEpochMs = twoMinAgo),
+            HostDevice(address = "BB:02", name = "Redmi", lastConnectedEpochMs = justConnected)
+        )
+
+        val pill = com.uncanny.polygamouse.domain.model.recentHostsForPill(
+            savedHosts = saved,
+            connectedDevices = emptyList(),
+            activeTargetAddress = null,
+            nowEpochMs = staleClock
+        )
+
+        assertEquals(listOf("MacBook Pro", "Redmi"), pill.map { it.displayName })
+    }
 }

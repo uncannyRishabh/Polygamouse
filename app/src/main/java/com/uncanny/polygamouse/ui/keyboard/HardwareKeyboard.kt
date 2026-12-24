@@ -77,7 +77,7 @@ fun HardwareKeyboard(
     val shiftOn = activeModifiers.stateOf(ModifierKey.LEFT_SHIFT) != ModifierLatch.OFF ||
         activeModifiers.stateOf(ModifierKey.RIGHT_SHIFT) != ModifierLatch.OFF
     val upperLetters = shiftOn xor capsActive
-    val isMac = hostOs.effectiveOs == HostOs.MACOS || hostOs.effectiveOs == HostOs.IPADOS
+    val isMac = hostOs.effectiveOs.isApple
 
     val rowHeight = if (compact) 34.dp else 44.dp
     val fnRowHeight = if (compact) 28.dp else 34.dp

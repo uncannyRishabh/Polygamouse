@@ -114,7 +114,7 @@ fun ComboScreen(
                             onGestureAction(GestureAction.SPOTLIGHT)
                         },
                         label = {
-                            Text(if (hostOs == HostOs.MACOS || hostOs == HostOs.IPADOS) "Spotlight" else "Search")
+                            Text(if (hostOs.effectiveOs.isApple) "Spotlight" else "Search")
                         },
                         leadingIcon = {
                             Icon(
