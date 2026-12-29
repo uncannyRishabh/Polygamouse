@@ -6,6 +6,8 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
+import android.os.SystemClock
+import android.view.KeyEvent
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -23,6 +25,8 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
@@ -35,22 +39,27 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.systemBars
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.VolumeDown
+import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.Bluetooth
 import androidx.compose.material.icons.rounded.BluetoothConnected
 import androidx.compose.material.icons.rounded.Keyboard
@@ -117,6 +126,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.uncanny.polygamouse.data.bluetooth.ConsumerUsages
 import com.uncanny.polygamouse.data.bluetooth.HidForegroundService
 import com.uncanny.polygamouse.data.sensors.AirMouseSensorEngine
 import com.uncanny.polygamouse.domain.gesture.OsShortcutMapper
@@ -137,9 +147,60 @@ import com.uncanny.polygamouse.ui.keyboard.ImeHidBridgeStrip
 import com.uncanny.polygamouse.ui.mouse.MouseScreen
 import com.uncanny.polygamouse.ui.theme.PolygamouseTheme
 import com.uncanny.polygamouse.ui.trackpad.TrackpadSurface
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
+
+    private val interceptedVolumeKeys = mutableSetOf<Int>()
+    private var lastVolumeRepeatUptimeMs = 0L
+    private val _volumeEvents = MutableSharedFlow<Boolean>(extraBufferCapacity = 4)
+    private val volumeEvents: SharedFlow<Boolean> = _volumeEvents.asSharedFlow()
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (!hasFocus) {
+            interceptedVolumeKeys.clear()
+        }
+    }
+
+    override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
+        val isVolUp = keyCode == KeyEvent.KEYCODE_VOLUME_UP
+        val isVolDown = keyCode == KeyEvent.KEYCODE_VOLUME_DOWN
+        if (!isVolUp && !isVolDown) return super.onKeyDown(keyCode, event)
+
+        val app = application as PolygamouseApp
+        val isActivelyFocused = hasWindowFocus() &&
+            !isFinishing &&
+            !isDestroyed &&
+            lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
+        val isConnected = app.hidController.connectionState.value is ConnectionState.Connected
+
+        if (!isActivelyFocused || !isConnected) {
+            return super.onKeyDown(keyCode, event)
+        }
+        interceptedVolumeKeys.add(keyCode)
+        val now = SystemClock.uptimeMillis()
+        if (event.repeatCount == 0 || now - lastVolumeRepeatUptimeMs >= VOLUME_REPEAT_INTERVAL_MS) {
+            lastVolumeRepeatUptimeMs = now
+            app.hidController.sendConsumerUsage(
+                if (isVolUp) ConsumerUsages.VOLUME_UP else ConsumerUsages.VOLUME_DOWN
+            )
+            app.hapticEngine.playScrollTick()
+            _volumeEvents.tryEmit(isVolUp)
+        }
+        return true
+    }
+
+    override fun onKeyUp(keyCode: Int, event: KeyEvent): Boolean {
+        if (interceptedVolumeKeys.remove(keyCode)) {
+            return true
+        }
+        return super.onKeyUp(keyCode, event)
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -157,9 +218,17 @@ class MainActivity : ComponentActivity() {
                 themeMode = prefs.themeMode,
                 dynamicColor = prefs.dynamicColor
             ) {
-                PolygamouseRoot(app = app, prefs = prefs)
+                PolygamouseRoot(
+                    app = app,
+                    prefs = prefs,
+                    volumeEvents = volumeEvents
+                )
             }
         }
+    }
+
+    companion object {
+        private const val VOLUME_REPEAT_INTERVAL_MS = 85L
     }
 }
 
@@ -167,7 +236,8 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun PolygamouseRoot(
     app: PolygamouseApp,
-    prefs: AppPreferences
+    prefs: AppPreferences,
+    volumeEvents: SharedFlow<Boolean>
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -303,6 +373,22 @@ private fun PolygamouseRoot(
         }
     }
 
+    // Transient cross-mode overlay pill feedback whenever hardware volume buttons control the client
+    var volumeBadgeUp by remember { mutableStateOf<Boolean?>(null) }
+    var volumeBadgeSeq by remember { mutableIntStateOf(0) }
+    LaunchedEffect(volumeEvents) {
+        volumeEvents.collect { isUp ->
+            volumeBadgeUp = isUp
+            volumeBadgeSeq++
+        }
+    }
+    LaunchedEffect(volumeBadgeSeq) {
+        if (volumeBadgeSeq > 0) {
+            delay(750L)
+            volumeBadgeUp = null
+        }
+    }
+
     // Only show hosts that have actually connected before in Saved Hosts & prefer saved aliases/OS
     val savedHosts = remember(prefs.savedDevices) {
         prefs.savedDevices.filter { it.lastConnectedEpochMs > 0L }
@@ -321,7 +407,7 @@ private fun PolygamouseRoot(
     }
     LaunchedEffect(Unit) {
         while (true) {
-            kotlinx.coroutines.delay(30_000L)
+            delay(30_000L)
             nowEpochMs = System.currentTimeMillis()
         }
     }
@@ -397,8 +483,8 @@ private fun PolygamouseRoot(
         prevInSurfaceMode = inSurfaceMode
     }
 
-    DisposableEffect(currentMode) {
-        if (currentMode == InputMode.MOUSE) {
+    DisposableEffect(currentMode, isConnected, isRecordingTrace) {
+        if (currentMode == InputMode.MOUSE && (isConnected || isRecordingTrace)) {
             sensorEngine.updateTuning(
                 dpi = mouseDpi,
                 acceleration = mouseAccel,
@@ -422,7 +508,9 @@ private fun PolygamouseRoot(
 
     Scaffold(
         modifier = Modifier.fillMaxSize(),
-        contentWindowInsets = WindowInsets.safeDrawing,
+        // Exclude WindowInsets.ime so opening the keyboard NEVER shrinks TopUtilityStrip or input surfaces;
+        // ONLY the floating bottom overlay (ImeHidBridgeStrip + BottomModeDock) applies .imePadding().
+        contentWindowInsets = WindowInsets.systemBars.union(WindowInsets.displayCutout),
         containerColor = MaterialTheme.colorScheme.background,
         snackbarHost = { SnackbarHost(hostState = snackbarHostState) }
     ) { innerPadding ->
@@ -431,7 +519,6 @@ private fun PolygamouseRoot(
                 .fillMaxSize()
                 .padding(innerPadding)
                 .consumeWindowInsets(innerPadding)
-                .imePadding()
                 .padding(horizontal = 12.dp, vertical = 8.dp)
         ) {
             val useNavRail = maxWidth >= 600.dp
@@ -458,12 +545,19 @@ private fun PolygamouseRoot(
                     )
                 }
 
-                Column(
+                // Box keeps the top pill & active input surface completely stationary when the IME opens;
+                // ONLY the floating IME strip + bottom navbar glide upward via .imePadding().
+                Box(
                     modifier = Modifier
                         .weight(1f)
-                        .fillMaxHeight(),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                        .fillMaxHeight()
                 ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(bottom = if (!useNavRail) 64.dp else 0.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
                     // ── Top Utility Strip ────────────────────────────────────────────────
                     TopUtilityStrip(
                         connectedDevices = pillHosts,
@@ -545,12 +639,13 @@ private fun PolygamouseRoot(
                                 onButtonState = { mask, down -> app.hidController.setMouseButton(mask, down) },
                                 onClick = { mask -> app.hidController.clickMouseButton(mask) },
                                 onGestureAction = { action ->
-                                    app.hidController.dispatchAction(OsShortcutMapper.map(action, activeOs))
+                                    if (isConnected) {
+                                        app.hidController.dispatchAction(OsShortcutMapper.map(action, activeOs))
+                                    }
                                 },
                                 onHapticClickDown = app.hapticEngine::playClickDown,
                                 onHapticClickRelease = app.hapticEngine::playClickRelease,
                                 onHapticSecondaryClick = app.hapticEngine::playSecondaryClick,
-                                onHapticScrollTick = app.hapticEngine::playScrollTick,
                                 onHapticGestureCommit = app.hapticEngine::playGestureCommit,
                                 onHapticDragToggle = app.hapticEngine::playDragToggle
                             )
@@ -568,6 +663,7 @@ private fun PolygamouseRoot(
                                 isCalibrating = isCalibrating,
                                 motionActive = motionActive,
                                 isRecordingTrace = isRecordingTrace,
+                                showImuTraceButton = prefs.showImuTraceButton,
                                 onToggleTraceRecording = {
                                     val saved = sensorEngine.toggleTraceRecording()
                                     if (saved != null) {
@@ -627,20 +723,20 @@ private fun PolygamouseRoot(
                                     comboFullscreen = next
                                     scope.launch { app.preferencesRepo.setComboFullscreen(next) }
                                 },
-                                onOpenIme = { showImeBridge = true },
                                 onMove = { dx, dy -> app.hidController.queueMouseMove(dx, dy) },
                                 onScroll = { wy, px -> app.hidController.queueMouseScroll(wy, px) },
                                 onButtonState = { mask, down -> app.hidController.setMouseButton(mask, down) },
                                 onClick = { mask -> app.hidController.clickMouseButton(mask) },
                                 onGestureAction = { action ->
-                                    app.hidController.dispatchAction(OsShortcutMapper.map(action, activeOs))
+                                    if (isConnected) {
+                                        app.hidController.dispatchAction(OsShortcutMapper.map(action, activeOs))
+                                    }
                                 },
                                 onSendKey = { mods, key -> app.hidController.sendKeyPress(mods, key) },
                                 onSendConsumer = { usage -> app.hidController.sendConsumerUsage(usage) },
                                 onHapticClickDown = app.hapticEngine::playClickDown,
                                 onHapticClickRelease = app.hapticEngine::playClickRelease,
                                 onHapticSecondaryClick = app.hapticEngine::playSecondaryClick,
-                                onHapticScrollTick = app.hapticEngine::playScrollTick,
                                 onHapticGestureCommit = app.hapticEngine::playGestureCommit,
                                 onHapticDragToggle = app.hapticEngine::playDragToggle,
                                 onHapticKeyTap = app.hapticEngine::playKeyTap
@@ -648,32 +744,48 @@ private fun PolygamouseRoot(
                         }
                     }
                 }
+
+                // Cross-mode Volume Up/Down confirmation pill (Mouse, Trackpad & Combo)
+                VolumeOverlayPill(
+                    volumeUp = volumeBadgeUp,
+                    modifier = Modifier.align(Alignment.Center)
+                )
             }
+                    }
 
-                    // ── Native Android IME Bridge (accessible from any mode) ─────────────
-                    ImeHidBridgeStrip(
-                        visible = showImeBridge,
-                        onSendKey = { mods, key -> app.hidController.sendKeyPress(mods, key) },
-                        onDismiss = { showImeBridge = false }
-                    )
-
-                    // ── Bottom Expressive Control Dock (compact screens only) ────────────
-                    if (!useNavRail) {
-                        BottomModeDock(
-                            selectedMode = currentMode,
-                            imeOpen = showImeBridge,
-                            onSelectMode = { mode ->
-                                if (mode != currentMode) {
-                                    app.hapticEngine.playClickDown()
-                                    currentMode = mode
-                                    scope.launch { app.preferencesRepo.setLastInputMode(mode) }
-                                }
-                            },
-                            onToggleIme = {
-                                app.hapticEngine.playClickDown()
-                                showImeBridge = !showImeBridge
-                            }
+                    // ── Floating IME Bridge + Bottom Navbar (ONLY this moves with keyboard!) ──
+                    Column(
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .fillMaxWidth()
+                            .imePadding(),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        ImeHidBridgeStrip(
+                            visible = showImeBridge,
+                            onSendKey = { mods, key -> app.hidController.sendKeyPress(mods, key) },
+                            onSendKeySequence = { seq -> app.hidController.sendKeySequence(seq) },
+                            onDismiss = { showImeBridge = false },
+                            hostOs = activeOs
                         )
+
+                        if (!useNavRail) {
+                            BottomModeDock(
+                                selectedMode = currentMode,
+                                imeOpen = showImeBridge,
+                                onSelectMode = { mode ->
+                                    if (mode != currentMode) {
+                                        app.hapticEngine.playClickDown()
+                                        currentMode = mode
+                                        scope.launch { app.preferencesRepo.setLastInputMode(mode) }
+                                    }
+                                },
+                                onToggleIme = {
+                                    app.hapticEngine.playClickDown()
+                                    showImeBridge = !showImeBridge
+                                }
+                            )
+                        }
                     }
                 }
             }
@@ -757,6 +869,7 @@ private fun PolygamouseRoot(
             naturalScroll = naturalScroll,
             hapticIntensity = prefs.hapticIntensity,
             gestureConfig = prefs.gestureConfig,
+            showImuTraceButton = prefs.showImuTraceButton,
             onDismiss = { showSettingsSheet = false },
             onThemeModeChange = { mode ->
                 app.hapticEngine.playClickDown()
@@ -802,6 +915,10 @@ private fun PolygamouseRoot(
                 scope.launch { app.preferencesRepo.setHapticIntensity(level) }
             },
             onTestHaptic = { app.hapticEngine.playGestureCommit() },
+            onShowImuTraceButtonChange = { enabled ->
+                app.hapticEngine.playClickDown()
+                scope.launch { app.preferencesRepo.setShowImuTraceButton(enabled) }
+            },
             onOsOverrideChange = { os ->
                 app.hapticEngine.playKeyTap()
                 activeDevice?.let {
@@ -1350,7 +1467,8 @@ private fun BottomModeDock(
                         checked = selectedMode == mode,
                         onCheckedChange = { onSelectMode(mode) },
                         shapes = shapes,
-                        modifier = Modifier.weight(1f)
+                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp),
+                        modifier = Modifier.weight(if (mode == InputMode.TRACKPAD) 1.2f else 1f)
                     ) {
                         Icon(
                             imageVector = when (mode) {
@@ -1359,13 +1477,14 @@ private fun BottomModeDock(
                                 InputMode.COMBO -> Icons.Rounded.KeyboardAlt
                             },
                             contentDescription = null,
-                            modifier = Modifier.size(16.dp)
+                            modifier = Modifier.size(15.dp)
                         )
-                        Spacer(Modifier.width(5.dp))
+                        Spacer(Modifier.width(4.dp))
                         Text(
                             text = mode.label,
                             style = MaterialTheme.typography.labelLarge,
                             maxLines = 1,
+                            softWrap = false,
                             overflow = TextOverflow.Clip
                         )
                     }
@@ -1497,6 +1616,48 @@ private fun SideModeRail(
                         MaterialTheme.colorScheme.onSurfaceVariant
                     },
                     maxLines = 1
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun VolumeOverlayPill(
+    volumeUp: Boolean?,
+    modifier: Modifier = Modifier
+) {
+    AnimatedVisibility(
+        visible = volumeUp != null,
+        enter = fadeIn() + scaleIn(initialScale = 0.86f),
+        exit = fadeOut() + scaleOut(targetScale = 0.92f),
+        modifier = modifier
+    ) {
+        val isUp = volumeUp == true
+        Surface(
+            color = MaterialTheme.colorScheme.primaryContainer,
+            shape = RoundedCornerShape(50),
+            tonalElevation = 6.dp
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 18.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon(
+                    imageVector = if (isUp) {
+                        Icons.AutoMirrored.Rounded.VolumeUp
+                    } else {
+                        Icons.AutoMirrored.Rounded.VolumeDown
+                    },
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                    modifier = Modifier.size(18.dp)
+                )
+                Text(
+                    text = if (isUp) "Volume Up" else "Volume Down",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onPrimaryContainer
                 )
             }
         }

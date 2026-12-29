@@ -52,10 +52,12 @@ import androidx.compose.material3.ToggleButton
 import androidx.compose.material3.ToggleButtonDefaults
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -77,10 +79,15 @@ import androidx.compose.ui.tooling.preview.Devices
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import com.uncanny.polygamouse.data.sensors.SurfaceDiagnostics
+import com.uncanny.polygamouse.domain.gesture.ScrollFlingPhysics
 import com.uncanny.polygamouse.domain.model.MouseButtons
 import com.uncanny.polygamouse.domain.model.MouseTrackingMode
 import com.uncanny.polygamouse.domain.model.SurfaceCalibrationState
 import com.uncanny.polygamouse.ui.theme.PolygamouseTheme
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -103,6 +110,7 @@ fun MouseScreen(
     isCalibrating: Boolean,
     motionActive: Boolean,
     isRecordingTrace: Boolean = false,
+    showImuTraceButton: Boolean = false,
     onToggleTraceRecording: () -> Unit = {},
     onTrackingModeChange: (MouseTrackingMode) -> Unit,
     onClutchChanged: (Boolean) -> Unit,
@@ -292,33 +300,35 @@ fun MouseScreen(
                         }
                     }
 
-                    FilledTonalIconButton(
-                        onClick = {
-                            onHapticClickDown()
-                            onToggleTraceRecording()
-                        },
-                        enabled = hasMotionSensor,
-                        colors = if (isRecordingTrace) {
-                            IconButtonDefaults.filledTonalIconButtonColors(
-                                containerColor = MaterialTheme.colorScheme.errorContainer,
-                                contentColor = MaterialTheme.colorScheme.error
-                            )
-                        } else {
-                            IconButtonDefaults.filledTonalIconButtonColors()
-                        }
-                    ) {
-                        Icon(
-                            imageVector = if (isRecordingTrace) {
-                                Icons.Rounded.StopCircle
-                            } else {
-                                Icons.Rounded.FiberManualRecord
+                    if (showImuTraceButton || isRecordingTrace) {
+                        FilledTonalIconButton(
+                            onClick = {
+                                onHapticClickDown()
+                                onToggleTraceRecording()
                             },
-                            contentDescription = if (isRecordingTrace) {
-                                "Stop IMU trace recording"
+                            enabled = hasMotionSensor,
+                            colors = if (isRecordingTrace) {
+                                IconButtonDefaults.filledTonalIconButtonColors(
+                                    containerColor = MaterialTheme.colorScheme.errorContainer,
+                                    contentColor = MaterialTheme.colorScheme.error
+                                )
                             } else {
-                                "Record IMU CSV trace"
+                                IconButtonDefaults.filledTonalIconButtonColors()
                             }
-                        )
+                        ) {
+                            Icon(
+                                imageVector = if (isRecordingTrace) {
+                                    Icons.Rounded.StopCircle
+                                } else {
+                                    Icons.Rounded.FiberManualRecord
+                                },
+                                contentDescription = if (isRecordingTrace) {
+                                    "Stop IMU trace recording"
+                                } else {
+                                    "Record IMU CSV trace"
+                                }
+                            )
+                        }
                     }
 
                     if (needsRecalibrationAttention) {
@@ -790,11 +800,17 @@ private fun ScrollWheelControl(
     val currentOnScroll by rememberUpdatedState(onScroll)
     val currentOnMiddleClick by rememberUpdatedState(onMiddleClick)
     val currentNatural by rememberUpdatedState(naturalScroll)
+    val scope = rememberCoroutineScope()
     val density = LocalDensity.current
     val stepPx = remember(density) { with(density) { 14.dp.toPx() } }
     val notchSpacingPx = remember(density) { with(density) { 16.dp.toPx() } }
     var wheelPhasePx by remember { mutableFloatStateOf(0f) }
     var active by remember { mutableStateOf(false) }
+    var flingJob by remember { mutableStateOf<Job?>(null) }
+
+    DisposableEffect(Unit) {
+        onDispose { flingJob?.cancel() }
+    }
 
     val notchBaseColor = MaterialTheme.colorScheme.onSurfaceVariant
     val notchActiveColor = MaterialTheme.colorScheme.primary
@@ -807,19 +823,36 @@ private fun ScrollWheelControl(
                 awaitEachGesture {
                     val down = awaitPointerEvent()
                     val first = down.changes.firstOrNull { it.pressed } ?: return@awaitEachGesture
+                    // Grabbing a spinning wheel catches it immediately
+                    flingJob?.cancel()
+                    flingJob = null
                     first.consume()
                     active = true
                     var lastY = first.position.y
+                    var lastTimeMs = first.uptimeMillis
+                    var lastMoveTimeMs = lastTimeMs
+                    var smoothedVy = 0f
                     var accumY = 0f
                     var totalMove = 0f
 
                     while (true) {
                         val event = awaitPointerEvent()
                         val change = event.changes.firstOrNull() ?: break
-                        if (!change.pressed) break
+                        if (!change.pressed) {
+                            lastTimeMs = change.uptimeMillis
+                            break
+                        }
                         val dy = change.position.y - lastY
+                        val dtMs = (change.uptimeMillis - lastTimeMs).coerceAtLeast(1L)
                         lastY = change.position.y
+                        lastTimeMs = change.uptimeMillis
                         totalMove += abs(dy)
+                        if (abs(dy) > 0.05f) {
+                            smoothedVy = ScrollFlingPhysics.smoothVelocity(smoothedVy, dy / dtMs)
+                            lastMoveTimeMs = lastTimeMs
+                        } else if (lastTimeMs - lastMoveTimeMs > ScrollFlingPhysics.STALE_PAUSE_MS) {
+                            smoothedVy = 0f
+                        }
                         // Wrap cleanly modulo notchSpacingPx so wheel notches NEVER visually snap/jump
                         wheelPhasePx = ((wheelPhasePx + dy) % notchSpacingPx + notchSpacingPx) % notchSpacingPx
                         // Invert Mouse Mode's default wheel sign relative to Trackpad so physical wheel direction matches expectations
@@ -836,10 +869,43 @@ private fun ScrollWheelControl(
                         }
                         change.consume()
                     }
-                    active = false
+
                     if (totalMove < 12f) {
+                        active = false
                         currentOnMiddleClick(true)
                         currentOnMiddleClick(false)
+                    } else {
+                        val idleMs = (lastTimeMs - lastMoveTimeMs).coerceAtLeast(0L)
+                        val initialVy = ScrollFlingPhysics.boostedReleaseVelocity(smoothedVy, idleMs)
+                        if (initialVy != 0f) {
+                            flingJob = scope.launch {
+                                var vy = initialVy
+                                var flingAccum = 0f
+                                var lastNs = System.nanoTime()
+                                while (isActive && vy != 0f) {
+                                    delay(16L)
+                                    val nowNs = System.nanoTime()
+                                    val dtMs = ((nowNs - lastNs) / 1_000_000f).coerceIn(4f, 40f)
+                                    lastNs = nowNs
+                                    val stepDy = vy * dtMs
+                                    wheelPhasePx = ((wheelPhasePx + stepDy) % notchSpacingPx + notchSpacingPx) % notchSpacingPx
+                                    val sign = if (currentNatural) -1f else 1f
+                                    flingAccum += stepDy * sign
+                                    var notches = 0
+                                    while (abs(flingAccum) >= stepPx) {
+                                        notches += if (flingAccum > 0f) 1 else -1
+                                        flingAccum -= if (flingAccum > 0f) stepPx else -stepPx
+                                    }
+                                    if (notches != 0) {
+                                        currentOnScroll(notches)
+                                    }
+                                    vy = ScrollFlingPhysics.stepVelocity(vy, dtMs)
+                                }
+                                active = false
+                            }
+                        } else {
+                            active = false
+                        }
                     }
                 }
             },

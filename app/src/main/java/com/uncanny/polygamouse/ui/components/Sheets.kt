@@ -892,6 +892,7 @@ fun QuickSettingsSheet(
     naturalScroll: Boolean,
     hapticIntensity: HapticIntensity,
     gestureConfig: TrackpadGestureConfig,
+    showImuTraceButton: Boolean,
     onDismiss: () -> Unit,
     onThemeModeChange: (AppThemeMode) -> Unit,
     onDynamicColorChange: (Boolean) -> Unit,
@@ -905,6 +906,7 @@ fun QuickSettingsSheet(
     onThreeFingerDragChange: (Boolean) -> Unit,
     onHapticIntensityChange: (HapticIntensity) -> Unit,
     onTestHaptic: () -> Unit,
+    onShowImuTraceButtonChange: (Boolean) -> Unit,
     onOsOverrideChange: (HostOs) -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -1118,6 +1120,56 @@ fun QuickSettingsSheet(
                     )
                     Spacer(Modifier.width(8.dp))
                     Text("Test Tactile Click")
+                }
+            }
+
+            // Compact collapsed-by-default Advanced accordion (debug/trace options)
+            var advancedExpanded by remember { mutableStateOf(false) }
+            Surface(
+                color = MaterialTheme.colorScheme.surfaceContainer,
+                shape = RoundedCornerShape(22.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { advancedExpanded = !advancedExpanded }
+                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Advanced",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Icon(
+                            imageVector = if (advancedExpanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                            contentDescription = if (advancedExpanded) "Collapse advanced options" else "Expand advanced options",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                    AnimatedVisibility(
+                        visible = advancedExpanded,
+                        enter = expandVertically() + fadeIn(),
+                        exit = shrinkVertically() + fadeOut()
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(start = 16.dp, end = 16.dp, bottom = 14.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            ToggleRow(
+                                title = "IMU trace recorder",
+                                subtitle = "Show CSV record button in Mouse mode",
+                                checked = showImuTraceButton,
+                                onCheckedChange = onShowImuTraceButtonChange
+                            )
+                        }
+                    }
                 }
             }
 

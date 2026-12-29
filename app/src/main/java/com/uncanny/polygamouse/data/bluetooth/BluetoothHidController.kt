@@ -26,6 +26,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -153,6 +154,20 @@ class BluetoothHidController(
     private val activeButtonMask = AtomicInteger(MouseButtons.NONE)
     private val lastReportTimestampMs = AtomicLong(0L)
 
+    private sealed interface HidReportCommand {
+        data class KeyChord(
+            val modifiers: Int,
+            val keyCodes: List<Int>,
+            val holdMs: Long,
+            val gapMs: Long = KEY_GAP_MS
+        ) : HidReportCommand
+        data class KeyDown(val modifiers: Int, val keyCodes: List<Int>) : HidReportCommand
+        data object KeyUp : HidReportCommand
+        data class ConsumerPulse(val usageId: Int, val holdMs: Long) : HidReportCommand
+    }
+
+    private val commandChannel = Channel<HidReportCommand>(capacity = Channel.UNLIMITED)
+
     // Sub-pixel remainders stay confined to the sender/controller caller safely
     private var remainderX = 0f
     private var remainderY = 0f
@@ -160,6 +175,7 @@ class BluetoothHidController(
 
     init {
         startMouseCoalescingLoop()
+        startCommandQueueLoop()
     }
 
     fun hasBluetoothPermissions(): Boolean {
@@ -692,6 +708,7 @@ class BluetoothHidController(
      * Zero allocations, lock-free atomic coalescing for the 125Hz sender loop.
      */
     fun queueMouseMove(dx: Float, dy: Float) {
+        if (activeDevice == null) return
         val emitX: Int
         val emitY: Int
         synchronized(remainderLock) {
@@ -710,6 +727,7 @@ class BluetoothHidController(
     }
 
     fun queueMouseScroll(wheelY: Int, panX: Int = 0) {
+        if (activeDevice == null) return
         if (wheelY != 0 || panX != 0) {
             pendingWheelY.addAndGet(wheelY)
             pendingPanX.addAndGet(panX)
@@ -718,6 +736,7 @@ class BluetoothHidController(
     }
 
     fun setMouseButton(buttonBit: Int, pressed: Boolean) {
+        if (activeDevice == null) return
         val updated = if (pressed) {
             activeButtonMask.updateAndGet { it or buttonBit }
         } else {
@@ -727,6 +746,7 @@ class BluetoothHidController(
     }
 
     fun clickMouseButton(buttonBit: Int) {
+        if (activeDevice == null) return
         scope.launch {
             val pressedMask = activeButtonMask.updateAndGet { it or buttonBit }
             sendMouseBytes(HidReportEncoder.encodeMouseReport(pressedMask, 0, 0))
@@ -741,55 +761,99 @@ class BluetoothHidController(
     }
 
     fun sendKeyChord(modifiers: Int, keyCodes: List<Int>, holdMs: Long = KEY_HOLD_MS) {
-        scope.launch {
-            wakeUpLinkIfIdle()
-            sendReportBytes(
-                HidDescriptors.REPORT_ID_KEYBOARD,
-                HidReportEncoder.encodeKeyboardReport(modifiers, keyCodes)
-            )
-            delay(holdMs)
-            sendReportBytes(
-                HidDescriptors.REPORT_ID_KEYBOARD,
-                HidReportEncoder.encodeKeyboardReport(0, emptyList())
+        if (activeDevice == null) return
+        commandChannel.trySend(HidReportCommand.KeyChord(modifiers, keyCodes, holdMs))
+    }
+
+    /** Enqueues a sequence of (modifierMask, keyCode) taps strictly in FIFO order. */
+    fun sendKeySequence(keys: List<Pair<Int, Int>>, holdMs: Long = KEY_HOLD_MS) {
+        if (activeDevice == null || keys.isEmpty()) return
+        // Use tighter burst cadence for multi-char voice commits & autocorrect edits so updates feel instant
+        val effectiveHoldMs = if (keys.size >= BULK_KEY_THRESHOLD) minOf(holdMs, BULK_KEY_HOLD_MS) else holdMs
+        for ((mods, code) in keys) {
+            commandChannel.trySend(
+                HidReportCommand.KeyChord(
+                    modifiers = mods,
+                    keyCodes = if (code == 0) emptyList() else listOf(code),
+                    holdMs = effectiveHoldMs,
+                    gapMs = if (keys.size >= BULK_KEY_THRESHOLD) BULK_KEY_GAP_MS else KEY_GAP_MS
+                )
             )
         }
     }
 
     fun sendKeyDown(modifiers: Int, keyCodes: List<Int>) {
-        scope.launch {
-            wakeUpLinkIfIdle()
-            sendReportBytes(
-                HidDescriptors.REPORT_ID_KEYBOARD,
-                HidReportEncoder.encodeKeyboardReport(modifiers, keyCodes)
-            )
-        }
+        if (activeDevice == null) return
+        commandChannel.trySend(HidReportCommand.KeyDown(modifiers, keyCodes))
     }
 
     fun sendKeyUp() {
-        scope.launch {
-            sendReportBytes(
-                HidDescriptors.REPORT_ID_KEYBOARD,
-                HidReportEncoder.encodeKeyboardReport(0, emptyList())
-            )
-        }
+        if (activeDevice == null) return
+        commandChannel.trySend(HidReportCommand.KeyUp)
     }
 
     fun sendConsumerUsage(usageId: Int, holdMs: Long = KEY_HOLD_MS) {
+        if (activeDevice == null) return
+        commandChannel.trySend(HidReportCommand.ConsumerPulse(usageId, holdMs))
+    }
+
+    private fun drainQueuedCommands() {
+        while (commandChannel.tryReceive().isSuccess) {
+            // Discard stale queued keys/consumer pulses on disconnect
+        }
+    }
+
+    private fun startCommandQueueLoop() {
         scope.launch {
-            wakeUpLinkIfIdle()
-            sendReportBytes(
-                HidDescriptors.REPORT_ID_CONSUMER,
-                HidReportEncoder.encodeConsumerReport(usageId)
-            )
-            delay(holdMs)
-            sendReportBytes(
-                HidDescriptors.REPORT_ID_CONSUMER,
-                HidReportEncoder.encodeConsumerReport(ConsumerUsages.NONE)
-            )
+            for (cmd in commandChannel) {
+                if (activeDevice == null) continue
+                when (cmd) {
+                    is HidReportCommand.KeyChord -> {
+                        wakeUpLinkIfIdle()
+                        sendReportBytes(
+                            HidDescriptors.REPORT_ID_KEYBOARD,
+                            HidReportEncoder.encodeKeyboardReport(cmd.modifiers, cmd.keyCodes)
+                        )
+                        delay(cmd.holdMs)
+                        sendReportBytes(
+                            HidDescriptors.REPORT_ID_KEYBOARD,
+                            HidReportEncoder.encodeKeyboardReport(0, emptyList())
+                        )
+                        delay(cmd.gapMs)
+                    }
+                    is HidReportCommand.KeyDown -> {
+                        wakeUpLinkIfIdle()
+                        sendReportBytes(
+                            HidDescriptors.REPORT_ID_KEYBOARD,
+                            HidReportEncoder.encodeKeyboardReport(cmd.modifiers, cmd.keyCodes)
+                        )
+                    }
+                    HidReportCommand.KeyUp -> {
+                        sendReportBytes(
+                            HidDescriptors.REPORT_ID_KEYBOARD,
+                            HidReportEncoder.encodeKeyboardReport(0, emptyList())
+                        )
+                    }
+                    is HidReportCommand.ConsumerPulse -> {
+                        wakeUpLinkIfIdle()
+                        sendReportBytes(
+                            HidDescriptors.REPORT_ID_CONSUMER,
+                            HidReportEncoder.encodeConsumerReport(cmd.usageId)
+                        )
+                        delay(cmd.holdMs)
+                        sendReportBytes(
+                            HidDescriptors.REPORT_ID_CONSUMER,
+                            HidReportEncoder.encodeConsumerReport(ConsumerUsages.NONE)
+                        )
+                        delay(KEY_GAP_MS)
+                    }
+                }
+            }
         }
     }
 
     fun dispatchAction(action: HidAction) {
+        if (activeDevice == null) return
         when (action) {
             is HidAction.KeyChord -> sendKeyChord(action.modifiers, action.keys)
             is HidAction.ConsumerUsage -> sendConsumerUsage(action.usageId)
@@ -1204,6 +1268,7 @@ class BluetoothHidController(
                             activeDevice = null
                             activeButtonMask.set(MouseButtons.NONE)
                             resetRemainders()
+                            drainQueuedCommands()
                         }
                         launchConnectAfterSettle(nextAddr)
                         return
@@ -1215,6 +1280,7 @@ class BluetoothHidController(
                             activeDevice = null
                             activeButtonMask.set(MouseButtons.NONE)
                             resetRemainders()
+                            drainQueuedCommands()
                         }
                         _connectionState.value = ConnectionState.Connecting(switchTarget.second, switchTarget.first)
                         return
@@ -1230,6 +1296,7 @@ class BluetoothHidController(
                     if (activeDevice?.address == device.address) {
                         activeButtonMask.set(MouseButtons.NONE)
                         resetRemainders()
+                        drainQueuedCommands()
                         if (fallback != null) {
                             activeDevice = fallback
                             _activeTargetAddress.value = fallback.address
@@ -1296,7 +1363,11 @@ class BluetoothHidController(
         private const val REPORT_INTERVAL_MS = 8L // ~125Hz coalescing cadence
         private const val IDLE_WAKEUP_THRESHOLD_MS = 2500L
         private const val CLICK_HOLD_MS = 18L
-        private const val KEY_HOLD_MS = 16L
+        private const val KEY_HOLD_MS = 14L
+        private const val KEY_GAP_MS = 8L
+        private const val BULK_KEY_THRESHOLD = 6
+        private const val BULK_KEY_HOLD_MS = 7L
+        private const val BULK_KEY_GAP_MS = 5L
         private const val HANDOFF_SETTLE_DELAY_MS = 180L
         private const val DISCONNECT_SETTLE_TIMEOUT_MS = 2500L
         private const val CONNECT_TIMEOUT_MS = 6_500L

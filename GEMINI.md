@@ -24,6 +24,9 @@
 - On `surfaceContainer` decks, pass explicit `ToggleButtonDefaults.colors(containerColor = surfaceContainerHigh, ...)` so unselected segments remain crisp in both Light and Dark themes.
 - Avoid per-frame Composition-phase shape/color/border animations on frequently pressed/dragged surfaces: use draw-phase `drawBehind`/`drawWithCache`, cached inset `Stroke`s (with positive-dimension guards), and `graphicsLayer`. When replacing `Surface`, preserve `LocalContentColor`, `Role.Button`, and rounded `Outline` clipping.
 - Adaptive breakpoints (pure Compose `BoxWithConstraints`): `SideModeRail` at `>= 600.dp`, 2-pane `MouseScreen` at `>= 660.dp` with control deck `>= 336.dp`, sheets capped at `580.dp`, `ComboScreen` toolbar/keyboard capped at `980.dp`, `TrackpadScreen` click bar capped at `880.dp`.
+- Keep backend work idle when disconnected (`activeDevice == null` fast-return in `BluetoothHidController`, `OsShortcutMapper` skipped, `sensorEngine` gated on `isConnected || isRecordingTrace`) — never disable UI controls.
+- Apply `.imePadding()` strictly to the floating bottom overlay (`ImeHidBridgeStrip` + `BottomModeDock`), never the outer layout wrapping the active surface; keep `ImeHidBridge` using minimal LCP+LCS + bounded word-anchored multi-hunk diff, OS-aware safe word-jump cursor sync (`appendSmartMove`), and wrapped `verticalScroll` with caret auto-scroll (`scrollTo`).
+- Share `ScrollFlingPhysics` (weighted flick boost + two-phase free-spin/detent decay + touch-to-catch) across both Mouse Mode scroll wheel and Trackpad 2F fling; in `awaitEachGesture`, cancel `flingJob` **only after** `awaitPointerEvent()` sees an active touch down (never at the top of the loop). Keep debug/trace controls (e.g. `showImuTraceButton`) hidden by default under **Settings → Advanced**.
 - Visually inspect Phone Dark, Phone Light, Foldable, and Tablet Compose previews when changing layouts or theme contrast.
 
 ## Haptics (`TapticHapticEngine`)

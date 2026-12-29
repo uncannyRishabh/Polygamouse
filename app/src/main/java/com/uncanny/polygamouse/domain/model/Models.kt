@@ -284,7 +284,8 @@ data class AppPreferences(
     val surfaceProfile: SurfaceProfile = SurfaceProfile.ADAPTIVE,
     val mouseSmoothing: Float = 0.55f,
     val themeMode: AppThemeMode = AppThemeMode.SYSTEM,
-    val dynamicColor: Boolean = true
+    val dynamicColor: Boolean = true,
+    val showImuTraceButton: Boolean = false
 )
 
 sealed interface HidAction {

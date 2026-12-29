@@ -101,8 +101,8 @@ fun HardwareKeyboard(
     val upperLetters = shiftOn xor capsActive
     val isMac = hostOs.effectiveOs.isApple
 
-    val rowHeight = if (compact) 34.dp else 44.dp
-    val fnRowHeight = if (compact) 28.dp else 34.dp
+    val rowHeight = if (compact) 33.dp else 46.dp
+    val fnRowHeight = if (compact) 27.dp else 35.dp
     val gap = if (compact) 3.dp else 5.dp
 
     fun pressKey(code: Int) {
@@ -661,12 +661,12 @@ private fun KeyCap(
                 imageVector = icon,
                 contentDescription = label,
                 tint = contentColor,
-                modifier = Modifier.size(15.dp)
+                modifier = Modifier.size(16.dp)
             )
         } else {
             Text(
                 text = label,
-                fontSize = if (smallText) 10.sp else 13.sp,
+                fontSize = if (smallText) 10.5.sp else 13.5.sp,
                 fontWeight = if (latchState != ModifierLatch.OFF || accent) FontWeight.SemiBold else FontWeight.Medium,
                 color = contentColor,
                 maxLines = 1,

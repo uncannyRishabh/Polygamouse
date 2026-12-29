@@ -17,14 +17,17 @@ Built with **Jetpack Compose** and **Material 3 Expressive** (dynamic wallpaper 
 - **Mouse Mode (Air Default & Surface)**
   - **Air Mouse (Default)**: VR/joystick-inspired gyroscope pointing with a time-bounded 160 ms tremor stillness window, dual-tier thermal bias healing, gravity magnitude-confidence gating, elastic wrist-recoil suppression, `OneEuroFilter` smoothing, and click-jolt stabilization (falls back to Surface automatically when no gyroscope is present).
   - **Surface Tracking**: Pure-IMU 6-DOF gravity manifold with raw-sensor variance ZUPT (SHOE), 3-sample median snag filter, 2nd-order LPF, **Adaptive** (rough/sloped surfaces) or **Flat Desk** profiles, and a 4-gate **Air-vs-Surface landing detector** that pauses when lifted and silently re-anchors only when set back down on a real surface.
-  - Tactile molded `LMB` / `RMB` / `Back` / `Forward` buttons, center-lit detent scroll wheel (inverted default relative to Trackpad, flips with the Natural scrolling toggle), crisp lift & recalibrated LRA haptics, zero-shift calibration status rail, clutch hold / lock toggle, and tabular per-device DPI & acceleration controls.
+  - Tactile molded `LMB` / `RMB` / `Back` / `Forward` buttons, center-lit detent scroll wheel with **weighted two-phase free-spin fling** (inverted default relative to Trackpad, flips with Natural scrolling, touch-to-catch), crisp lift & recalibrated LRA haptics, zero-shift calibration status rail, clutch hold / lock toggle, and tabular per-device DPI & acceleration controls.
+  - Optional **IMU trace recorder** CTA hidden by default under **Settings → Advanced**.
 - **Multi-Touch Trackpad Mode**
-  - Full **1-to-5 finger** gesture engine: tap-to-click, click-and-drag, two-finger right-click/scroll/pinch/smart zoom, and customizable 3-, 4-, and 5-finger swipes and pinches (Mission Control / Task View, App Exposé, Spaces / Virtual Desktops, Launchpad, Show Desktop, and optional three-finger drag).
+  - Full **1-to-5 finger** gesture engine: tap-to-click, click-and-drag, two-finger right-click/scroll/pinch/smart zoom with **weighted two-phase inertial fling** (silent, zero scroll haptics), and customizable 3-, 4-, and 5-finger swipes and pinches (Mission Control / Task View, App Exposé, Spaces / Virtual Desktops, Launchpad, Show Desktop, and optional three-finger drag).
   - **4-finger swipe directions** are inverted relative to 3-finger swipes.
   - Joined 2-segment click bar and **Taptic-Style Haptics** (`VibrationEffect.Composition`) with Off / Light / Medium / Firm intensity levels.
 - **Combo Mode, Vector Keyboard & Native IME Bridge**
-  - Split Trackpad + full hardware-emulated keyboard (`Esc`, `F1–F12`, `Fn` toggle with Material Rounded vector media/brightness/system icons, arrow cluster, navigation keys, hold-to-repeat, and latched-dot / locked-underline modifiers) with a fullscreen toggle.
-  - Floating **Android IME composer pill** accessible from any mode to stream typing directly over Bluetooth HID.
+  - Split Trackpad with dedicated **Left / Right Click** buttons + compact hardware-emulated keyboard (`Esc`, `F1–F12`, `Fn` toggle with Material Rounded vector media/brightness/system icons, arrow cluster, navigation keys, hold-to-repeat, and latched-dot / locked-underline modifiers) with a fullscreen toggle.
+  - Floating **Android IME composer pill** accessible from any mode: **only** the input box and bottom navbar rise above the keyboard (keeping the top bar and active input surface stationary), with a wrapped **scrollable multi-line box** (up to ~3 lines with caret auto-scroll up and down), **multi-hunk word-anchored diffing** for fast mid-sentence voice-typing autocorrects, **OS-native word-jump cursor sync** (`Option+Arrow` on macOS/iOS, `Ctrl+Arrow` on Windows/Linux/Android), long-press repeating Backspace, fast-burst bulk HID cadence, and direct OS Enter key mapping.
+- **Power & Disconnected Efficiency**
+  - When no host device is connected, backend HID queues, shortcut mapping, and 125 Hz IMU sensor loops stay idle while the entire UI remains interactive and tactile.
 - **Recent-Host Pill Switcher & Clean Host Management**
   - Unified swipeable top pill with right-side M3 Expressive capsule indicators covering hosts connected within the **last 15 minutes** (plus any currently active host), long-name truncation, `LoadingIndicator` transition spinner, and optimistic **switch-locking** until connection settles or falls back.
   - Clean **Host Devices** sheet showing saved hosts in a grouped connected list with expandable OS override chips, plus **Search Nearby Devices** (Classic BT discovery) and **Make Discoverable** directly inside the sheet.
@@ -52,7 +55,7 @@ Built with **Jetpack Compose** and **Material 3 Expressive** (dynamic wallpaper 
 
 ```bash
 adb devices
-adb install -r Polygamouse-v1.1-debug.apk
+adb install -r Polygamouse-v1.2-debug.apk
 ```
 
 ### Build from Source
@@ -76,7 +79,7 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 
 ## Testing
 
-Run the JVM unit test suite (67 tests covering HID report encoding, multi-touch gesture engine, OS shortcut mapping, recent-host pill switching, Air/Surface motion physics, and real-trace CSV replays):
+Run the JVM unit test suite (86 tests covering HID report encoding, multi-touch gesture engine, weighted scroll fling physics, OS shortcut mapping, recent-host pill switching, IME multi-hunk diffing & OS word-jump cursor sync, Air/Surface motion physics, and real-trace CSV replays):
 
 ```bash
 ./gradlew testDebugUnitTest

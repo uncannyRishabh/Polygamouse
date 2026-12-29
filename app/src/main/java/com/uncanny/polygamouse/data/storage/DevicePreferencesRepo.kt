@@ -232,6 +232,10 @@ class DevicePreferencesRepo(private val context: Context) {
         update { it.copy(dynamicColor = enabled) }
     }
 
+    suspend fun setShowImuTraceButton(enabled: Boolean) {
+        update { it.copy(showImuTraceButton = enabled) }
+    }
+
     companion object {
         private val KEY_APP_PREFS = stringPreferencesKey("app_preferences_json")
     }

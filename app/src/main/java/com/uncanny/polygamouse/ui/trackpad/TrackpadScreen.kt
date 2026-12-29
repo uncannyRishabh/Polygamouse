@@ -58,6 +58,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.uncanny.polygamouse.domain.gesture.GestureEvent
 import com.uncanny.polygamouse.domain.gesture.MultiTouchGestureEngine
+import com.uncanny.polygamouse.domain.gesture.ScrollFlingPhysics
 import com.uncanny.polygamouse.domain.gesture.TouchPoint
 import com.uncanny.polygamouse.domain.model.GestureAction
 import com.uncanny.polygamouse.domain.model.HostOs
@@ -91,7 +92,6 @@ fun TrackpadSurface(
     onHapticClickDown: () -> Unit,
     onHapticClickRelease: () -> Unit,
     onHapticSecondaryClick: () -> Unit,
-    onHapticScrollTick: () -> Unit,
     onHapticGestureCommit: () -> Unit,
     onHapticDragToggle: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
@@ -105,7 +105,6 @@ fun TrackpadSurface(
     val currentOnHapticClickDown by rememberUpdatedState(onHapticClickDown)
     val currentOnHapticClickRelease by rememberUpdatedState(onHapticClickRelease)
     val currentOnHapticSecondaryClick by rememberUpdatedState(onHapticSecondaryClick)
-    val currentOnHapticScrollTick by rememberUpdatedState(onHapticScrollTick)
     val currentOnHapticGestureCommit by rememberUpdatedState(onHapticGestureCommit)
     val currentOnHapticDragToggle by rememberUpdatedState(onHapticDragToggle)
 
@@ -137,7 +136,6 @@ fun TrackpadSurface(
                 is GestureEvent.Move -> currentOnMove(event.dx, event.dy)
                 is GestureEvent.Scroll -> {
                     currentOnScroll(event.wheelY, event.panX)
-                    currentOnHapticScrollTick()
                 }
                 is GestureEvent.ButtonState -> currentOnButtonState(event.buttonMask, event.pressed)
                 is GestureEvent.Click -> {
@@ -271,8 +269,8 @@ fun TrackpadSurface(
                     }
                     .pointerInput(Unit) {
                         awaitEachGesture {
-                            flingJob?.cancel()
                             var hadTwoFingerScroll = false
+                            var cancelledFlingForGesture = false
                             val activePoints = ArrayList<TouchPoint>(MAX_TRACKED_FINGERS)
 
                             do {
@@ -302,6 +300,11 @@ fun TrackpadSurface(
                                         change.consume()
                                     }
                                 }
+                                if (activePoints.isNotEmpty() && !cancelledFlingForGesture) {
+                                    flingJob?.cancel()
+                                    flingJob = null
+                                    cancelledFlingForGesture = true
+                                }
                                 activeDotCount = dotIdx
                                 dotRevision++
                                 if (currentFingerCount != activePoints.size) {
@@ -319,17 +322,19 @@ fun TrackpadSurface(
                                 currentFingerCount = 0
                             }
 
-                            // Frame-rate-independent inertial 2-finger fling decay
+                            // Weighted two-phase inertial 2-finger fling (free-spin coast -> crisp detent)
                             if (hadTwoFingerScroll) {
-                                val (vxInit, vyInit) = engine.lastScrollVelocity()
-                                if (abs(vxInit) > 0.35f || abs(vyInit) > 0.35f) {
+                                val (vxRaw, vyRaw) = engine.lastScrollVelocity()
+                                val vxBoosted = ScrollFlingPhysics.boostedReleaseVelocity(vxRaw)
+                                val vyBoosted = ScrollFlingPhysics.boostedReleaseVelocity(vyRaw)
+                                if (vxBoosted != 0f || vyBoosted != 0f) {
                                     flingJob = scope.launch {
-                                        var vx = vxInit
-                                        var vy = vyInit
+                                        var vx = vxBoosted
+                                        var vy = vyBoosted
                                         var accX = 0f
                                         var accY = 0f
                                         var lastNs = System.nanoTime()
-                                        while (isActive && (abs(vx) > 0.08f || abs(vy) > 0.08f)) {
+                                        while (isActive && (vx != 0f || vy != 0f)) {
                                             delay(16L)
                                             val nowNs = System.nanoTime()
                                             val dtMs = ((nowNs - lastNs) / 1_000_000f).coerceIn(4f, 40f)
@@ -357,9 +362,8 @@ fun TrackpadSurface(
                                             if (wheel != 0 || pan != 0) {
                                                 currentOnScroll(wheel, pan)
                                             }
-                                            val decay = if (dtMs == 16f) 0.88f else Math.pow(0.88, (dtMs / 16f).toDouble()).toFloat()
-                                            vx *= decay
-                                            vy *= decay
+                                            vx = ScrollFlingPhysics.stepVelocity(vx, dtMs)
+                                            vy = ScrollFlingPhysics.stepVelocity(vy, dtMs)
                                         }
                                     }
                                 }
@@ -441,7 +445,7 @@ fun TrackpadSurface(
                     modifier = Modifier
                         .widthIn(max = 880.dp)
                         .fillMaxWidth()
-                        .height(if (compact) 48.dp else 64.dp),
+                        .height(if (compact) 40.dp else 64.dp),
                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     TrackpadClickButton(

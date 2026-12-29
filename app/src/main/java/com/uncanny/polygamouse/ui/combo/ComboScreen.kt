@@ -15,7 +15,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Fullscreen
 import androidx.compose.material.icons.rounded.FullscreenExit
-import androidx.compose.material.icons.rounded.Keyboard
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilledTonalButton
@@ -46,7 +45,6 @@ fun ComboScreen(
     isConnected: Boolean,
     fullscreenKeyboard: Boolean,
     onToggleFullscreenKeyboard: () -> Unit,
-    onOpenIme: () -> Unit,
     onMove: (Float, Float) -> Unit,
     onScroll: (Int, Int) -> Unit,
     onButtonState: (Int, Boolean) -> Unit,
@@ -57,7 +55,6 @@ fun ComboScreen(
     onHapticClickDown: () -> Unit,
     onHapticClickRelease: () -> Unit,
     onHapticSecondaryClick: () -> Unit,
-    onHapticScrollTick: () -> Unit,
     onHapticGestureCommit: () -> Unit,
     onHapticDragToggle: (Boolean) -> Unit,
     onHapticKeyTap: () -> Unit,
@@ -66,7 +63,7 @@ fun ComboScreen(
     Column(
         modifier = modifier.fillMaxSize(),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(8.dp)
+        verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
         AnimatedVisibility(
             visible = !fullscreenKeyboard,
@@ -78,7 +75,7 @@ fun ComboScreen(
                 hostOs = hostOs,
                 gestureConfig = gestureConfig,
                 isConnected = isConnected,
-                showClickBar = false,
+                showClickBar = true,
                 onMove = onMove,
                 onScroll = onScroll,
                 onButtonState = onButtonState,
@@ -87,7 +84,6 @@ fun ComboScreen(
                 onHapticClickDown = onHapticClickDown,
                 onHapticClickRelease = onHapticClickRelease,
                 onHapticSecondaryClick = onHapticSecondaryClick,
-                onHapticScrollTick = onHapticScrollTick,
                 onHapticGestureCommit = onHapticGestureCommit,
                 onHapticDragToggle = onHapticDragToggle,
                 compact = true
@@ -128,21 +124,6 @@ fun ComboScreen(
                         )
                         Spacer(Modifier.width(6.dp))
                         Text(if (hostOs.effectiveOs.isApple) "Spotlight" else "Search")
-                    }
-                    FilledTonalButton(
-                        onClick = {
-                            onHapticClickDown()
-                            onOpenIme()
-                        },
-                        contentPadding = ButtonDefaults.ButtonWithIconContentPadding
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Keyboard,
-                            contentDescription = null,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Spacer(Modifier.width(6.dp))
-                        Text("My KB")
                     }
                 }
 
@@ -195,7 +176,7 @@ fun ComboScreen(
             }
         ) {
             Column(
-                modifier = Modifier.padding(vertical = 8.dp),
+                modifier = Modifier.padding(vertical = 6.dp),
                 verticalArrangement = if (fullscreenKeyboard) Arrangement.Center else Arrangement.Bottom
             ) {
                 HardwareKeyboard(

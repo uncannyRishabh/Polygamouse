@@ -57,10 +57,21 @@ class MultiTouchGestureEngine(
     private var scrollAccumY: Float = 0f
     private var zoomAccum: Float = 0f
 
-    // Simple velocity estimate for inertial fling handoff on finger release
-    private var lastVelocityX: Float = 0f
-    private var lastVelocityY: Float = 0f
+    // Fixed-size 2-finger velocity ring buffer (zero-allocation, immune to 2->1->0 lift peels & slow last frame)
+    private val scrollSampleTs = LongArray(SCROLL_VELOCITY_SAMPLES)
+    private val scrollSampleDt = LongArray(SCROLL_VELOCITY_SAMPLES)
+    private val scrollSampleDx = FloatArray(SCROLL_VELOCITY_SAMPLES)
+    private val scrollSampleDy = FloatArray(SCROLL_VELOCITY_SAMPLES)
+    private var scrollSampleHead: Int = 0
+    private var scrollSampleCount: Int = 0
+    private var lastScrollMoveMs: Long = 0L
     private var lastUpdateTimeMs: Long = 0L
+
+    private fun clearScrollSamples() {
+        scrollSampleHead = 0
+        scrollSampleCount = 0
+        lastScrollMoveMs = 0L
+    }
 
     fun onTouchFrame(points: List<TouchPoint>, timestampMs: Long) {
         val count = points.size
@@ -89,8 +100,7 @@ class MultiTouchGestureEngine(
             scrollAccumX = 0f
             scrollAccumY = 0f
             zoomAccum = 0f
-            lastVelocityX = 0f
-            lastVelocityY = 0f
+            clearScrollSamples()
 
             // Check tap-and-drag initiation: second touch down soon after a 1-finger tap
             if (count == 1 && timestampMs - lastTouchUpTimeMs <= DOUBLE_TAP_WINDOW_MS) {
@@ -141,8 +151,19 @@ class MultiTouchGestureEngine(
         val stepDist = hypot(dx, dy)
         totalMoveDistance += stepDist
 
-        lastVelocityX = dx / dtMs
-        lastVelocityY = dy / dtMs
+        if (count == 2) {
+            if (stepDist > 0.05f) {
+                scrollSampleTs[scrollSampleHead] = timestampMs
+                scrollSampleDt[scrollSampleHead] = dtMs
+                scrollSampleDx[scrollSampleHead] = dx
+                scrollSampleDy[scrollSampleHead] = dy
+                scrollSampleHead = (scrollSampleHead + 1) % SCROLL_VELOCITY_SAMPLES
+                if (scrollSampleCount < SCROLL_VELOCITY_SAMPLES) scrollSampleCount++
+                lastScrollMoveMs = timestampMs
+            } else if (lastScrollMoveMs > 0L && timestampMs - lastScrollMoveMs > ScrollFlingPhysics.STALE_PAUSE_MS) {
+                clearScrollSamples()
+            }
+        }
         prevCentroidX = cx
         prevCentroidY = cy
         prevSpan = span
@@ -202,17 +223,19 @@ class MultiTouchGestureEngine(
     }
 
     private fun handleTwoFingerMove(dx: Float, dy: Float, dSpan: Float) {
-        // Pinch-to-zoom detection (when span change strongly dominates translation)
+        // Pinch-to-zoom detection (require deliberate span dominance so fast 2F flicks never hijack into zoom)
         val absSpan = abs(dSpan)
         val absMove = hypot(dx, dy)
-        if (absSpan > 2.2f && absSpan > absMove * 0.85f) {
+        if (absSpan > 4.0f && absSpan > absMove * 1.15f) {
             zoomAccum += dSpan
             if (zoomAccum >= PINCH_ZOOM_STEP_PX) {
                 zoomAccum -= PINCH_ZOOM_STEP_PX
+                clearScrollSamples()
                 onEvent(GestureEvent.TriggerAction(GestureAction.ZOOM_IN, "Zoom In"))
                 gestureCommitted = true
             } else if (zoomAccum <= -PINCH_ZOOM_STEP_PX) {
                 zoomAccum += PINCH_ZOOM_STEP_PX
+                clearScrollSamples()
                 onEvent(GestureEvent.TriggerAction(GestureAction.ZOOM_OUT, "Zoom Out"))
                 gestureCommitted = true
             }
@@ -319,10 +342,32 @@ class MultiTouchGestureEngine(
         zoomAccum = 0f
     }
 
-    /** Returns the last 2-finger scroll velocity in px/ms for inertial fling decay. */
+    /**
+     * Returns the windowed 2-finger scroll velocity in px/ms over the last ~100 ms of active
+     * 2-finger movement (ignoring stale pauses and immune to 2->1->0 lift peels / 1-frame droop).
+     */
     fun lastScrollVelocity(): Pair<Float, Float> {
+        if (scrollSampleCount == 0 || lastScrollMoveMs == 0L) return 0f to 0f
+        val idleMs = (lastUpdateTimeMs - lastScrollMoveMs).coerceAtLeast(0L)
+        if (idleMs > ScrollFlingPhysics.STALE_PAUSE_MS) return 0f to 0f
+
+        var sumDx = 0f
+        var sumDy = 0f
+        var sumDt = 0L
+        var used = 0
+        for (i in 0 until scrollSampleCount) {
+            val idx = (scrollSampleHead - 1 - i + SCROLL_VELOCITY_SAMPLES) % SCROLL_VELOCITY_SAMPLES
+            val ts = scrollSampleTs[idx]
+            if (lastScrollMoveMs - ts > SCROLL_VELOCITY_WINDOW_MS) break
+            sumDx += scrollSampleDx[idx]
+            sumDy += scrollSampleDy[idx]
+            sumDt += scrollSampleDt[idx]
+            used++
+        }
+        if (used == 0 || sumDt <= 0L) return 0f to 0f
+        val spanMs = sumDt.coerceAtLeast(8L).toFloat()
         val sign = if (naturalScroll) 1f else -1f
-        return (lastVelocityX * sign) to (lastVelocityY * sign)
+        return ((sumDx / spanMs) * sign) to ((sumDy / spanMs) * sign)
     }
 
     fun reset() {
@@ -338,6 +383,7 @@ class MultiTouchGestureEngine(
         scrollAccumX = 0f
         scrollAccumY = 0f
         zoomAccum = 0f
+        clearScrollSamples()
     }
 
     private fun computeCentroid(points: List<TouchPoint>): Pair<Float, Float> {
@@ -366,6 +412,8 @@ class MultiTouchGestureEngine(
         const val SWIPE_THRESHOLD_PX = 95f
         const val PINCH_ZOOM_STEP_PX = 42f
         const val PINCH_GESTURE_THRESHOLD_PX = 82f
+        private const val SCROLL_VELOCITY_SAMPLES = 10
+        private const val SCROLL_VELOCITY_WINDOW_MS = 100L
 
         /** Smooth macOS-like velocity acceleration curve. */
         fun applyPointerAcceleration(

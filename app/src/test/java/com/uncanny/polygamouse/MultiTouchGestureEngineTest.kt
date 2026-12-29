@@ -136,4 +136,41 @@ class MultiTouchGestureEngineTest {
         assertEquals(GestureAction.APP_EXPOSE, swipe(dx = 0f, dy = -160f))
         assertEquals(GestureAction.MISSION_CONTROL, swipe(dx = 0f, dy = 160f))
     }
+
+    @Test
+    fun twoFingerFling_fingerPeelBeforeLift_preservesScrollVelocity() {
+        val engine = MultiTouchGestureEngine { }
+        // Fast downward 2-finger flick
+        engine.onTouchFrame(listOf(TouchPoint(1, 100f, 100f), TouchPoint(2, 160f, 100f)), 0L)
+        engine.onTouchFrame(listOf(TouchPoint(1, 100f, 130f), TouchPoint(2, 160f, 130f)), 16L)
+        engine.onTouchFrame(listOf(TouchPoint(1, 100f, 165f), TouchPoint(2, 160f, 165f)), 32L)
+        // One finger lifts slightly before the other (2 -> 1 -> 0) and drags slightly slower/back
+        engine.onTouchFrame(listOf(TouchPoint(1, 100f, 166f)), 48L)
+        engine.onTouchFrame(listOf(TouchPoint(1, 100f, 166f)), 64L)
+        val (_, vy) = engine.lastScrollVelocity()
+        assertTrue("Expected strong preserved 2F scroll velocity after 2->1 lift peel, got $vy", vy > 1.0f)
+    }
+
+    @Test
+    fun twoFingerFling_withSlowDroopAndSlightSpread_preservesVelocityWithoutZoom() {
+        val events = mutableListOf<GestureEvent>()
+        val engine = MultiTouchGestureEngine { events.add(it) }
+        // Fast downward 2F flick with ~5 px natural finger spread per frame (must NOT hijack to zoom)
+        engine.onTouchFrame(listOf(TouchPoint(1, 100f, 100f), TouchPoint(2, 160f, 100f)), 0L)
+        engine.onTouchFrame(listOf(TouchPoint(1, 95f, 132f), TouchPoint(2, 165f, 132f)), 16L)
+        engine.onTouchFrame(listOf(TouchPoint(1, 90f, 166f), TouchPoint(2, 170f, 166f)), 32L)
+        // Slow deceleration frame right before lift
+        engine.onTouchFrame(listOf(TouchPoint(1, 90f, 168f), TouchPoint(2, 170f, 168f)), 48L)
+        engine.onTouchFrame(emptyList(), 60L)
+
+        val (_, vy) = engine.lastScrollVelocity()
+        assertTrue("Expected exact windowed velocity ~1.4 px/ms (got $vy)", vy in 1.2f..1.7f)
+        assertTrue(
+            "Did not expect spurious zoom action during fast 2F scroll",
+            events.none {
+                it is GestureEvent.TriggerAction &&
+                    (it.action == GestureAction.ZOOM_IN || it.action == GestureAction.ZOOM_OUT)
+            }
+        )
+    }
 }
